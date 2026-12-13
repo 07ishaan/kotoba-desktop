@@ -21,7 +21,7 @@ type SavedChat = {id:string;title:string;language:string;level:string;updated_at
 type LearnKind='vocabulary'|'grammar'|'kanji';
 type LearningItem={id:string;kind:LearnKind;data:Record<string,string>;learned:boolean;updatedAt:string;schedule?:{version:string;card:SavedFSRSCard}|null};
 type StudyProgress={studySeconds:number;speakingSeconds:number;listeningSeconds:number;streakDays:number;daily:{day:string;studySeconds:number;speakingSeconds:number;listeningSeconds:number;totalSeconds:number}[]};
-const initialCharacter:Character = {id:'character-default',name:'Tutor',target_language:'Japanese',native_language:'English',personality:'Warm, patient, playful and encouraging. Stay in character.',learner_level:'N3',extra_rules:[],voice_profile:'Default',voice_speaker:'Ono_Anna'};
+const initialCharacter:Character = {id:'character-default',name:'Haruka',target_language:'Japanese',native_language:'English',personality:'Warm, patient, playful and encouraging. Stay in character.',learner_level:'N3',extra_rules:[],voice_profile:'Default',voice_speaker:'Ono_Anna'};
 const qwenSpeakers=['Vivian','Serena','Uncle_Fu','Dylan','Eric','Ryan','Aiden','Ono_Anna','Sohee'];
 function hydrateCharacterLibrary(settings:any){
  const current:Character={...initialCharacter,...(settings?.character&&typeof settings.character==='object'?settings.character:{})};
