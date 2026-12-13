@@ -106,7 +106,7 @@ export default function App(){
  const [recordingSeconds,setRecordingSeconds]=useState(0);
  const recorder=useRef<MediaRecorder|null>(null); const chunks=useRef<Blob[]>([]);
  const cancelRecordingRef=useRef(false);const recordingTimer=useRef<ReturnType<typeof setInterval>|null>(null);
- const audioRef=useRef<HTMLAudioElement|null>(null);const audioCache=useRef(new Map<string,string>());
+ const audioRef=useRef<HTMLAudioElement|null>(null);const audioCache=useRef(new Map<string,string>());const audioBlobCache=useRef(new Map<string,Blob>());const activeAudioBlob=useRef<Blob|null>(null);
  const lastStudyInteraction=useRef(Date.now());
  const recordingStartedAt=useRef<number|null>(null);const audioSegmentStartedAt=useRef<number|null>(null);
  const [activeAudioId,setActiveAudioId]=useState('');const [audioLoadingId,setAudioLoadingId]=useState('');
@@ -123,7 +123,7 @@ export default function App(){
  useEffect(()=>{if(!notice)return;const timer=window.setTimeout(()=>setNotice(current=>current===notice?'':current),5000);return()=>window.clearTimeout(timer);},[notice]);
  useEffect(()=>{if(audioRef.current)audioRef.current.playbackRate=generatedAudioSpeed*(selectedModel==='chatterbox-multilingual'?playbackSpeed:1);},[playbackSpeed,generatedAudioSpeed,selectedModel]);
  useEffect(()=>{document.documentElement.style.zoom=String(uiZoom);return()=>{document.documentElement.style.zoom='';};},[uiZoom]);
- useEffect(()=>()=>{flushAudioListeningSegment();const audio=audioRef.current;if(audio){audio.onplay=null;audio.onpause=null;audio.onended=null;audio.ontimeupdate=null;audio.pause();}for(const url of audioCache.current.values())URL.revokeObjectURL(url);audioCache.current.clear();},[]);
+ useEffect(()=>()=>{flushAudioListeningSegment();const audio=audioRef.current;if(audio){audio.onplay=null;audio.onpause=null;audio.onended=null;audio.ontimeupdate=null;audio.pause();}for(const url of audioCache.current.values())URL.revokeObjectURL(url);audioCache.current.clear();audioBlobCache.current.clear();activeAudioBlob.current=null;},[]);
  useEffect(()=>{let current=true;invoke<boolean>('worker_installed',{engine:selectedModel}).then(value=>{if(current)setWorkerInstalled(value);}).catch(()=>{if(current)setWorkerInstalled(false);});invoke<any>('worker_health',{engine:selectedModel}).then(()=>{if(current)setWorkerRunning(true);}).catch(()=>{if(current)setWorkerRunning(false);});return()=>{current=false;};},[selectedModel]);
  useEffect(()=>{if(page!=='voices'||!workerRunning)return;let current=true;const poll=async()=>{try{const status=await invoke<any>('worker_health',{engine:selectedModel});if(!current)return;setWorkerRunning(true);const device=status.device==='cpu'?'CPU mode (slower)':status.device||'device ready';const memory=status.gpu_memory?` · VRAM ${fileSizeLabel(status.gpu_memory.allocated_bytes)} / ${fileSizeLabel(status.gpu_memory.total_bytes)}`:'';const loading=status.loading_model?` · Loading ${status.loading_model}`:'';const error=status.last_load_error?` · Load error: ${status.last_load_error}`:'';setWorkerStatus(`Worker ready${status.model_loaded?' · model loaded':''}${loading} · ${device}${memory}${error}`);}catch(error){if(current){setWorkerRunning(false);setWorkerStatus(String(error));}}};void poll();const timer=setInterval(()=>void poll(),1500);return()=>{current=false;clearInterval(timer);};},[page,workerRunning,selectedModel]);
  useEffect(()=>{invoke<any>('load_settings').then(async s=>{if(s.api_key)setApiKey(s.api_key);if(s.ai_model)setAiModel(s.ai_model);if(s.tts_url)setTtsUrl(s.tts_url);if(s.show_token_usage!==undefined)setShowTokenUsage(Boolean(s.show_token_usage));if(s.generated_audio_speed!==undefined)setGeneratedAudioSpeed(Number(s.generated_audio_speed));if(s.ui_zoom!==undefined)setUiZoom(Number(s.ui_zoom));if(localStorage.getItem('kotoba-qwen-base-default-v1')!=='1'){setSelectedModel(defaultTtsModel);try{await invoke('save_settings',{settings:{...s,selected_model:defaultTtsModel}});localStorage.setItem('kotoba-qwen-base-default-v1','1');}catch(e){setNotice('Could not save the Qwen default selection: '+e);}}else if(s.selected_model)setSelectedModel(s.selected_model);const library=hydrateCharacterLibrary(s);setCharacters(library.characters);setActiveCharacterId(library.activeCharacterId);setCharacter(library.character);if(s.auto_play!==undefined)setAutoPlay(s.auto_play);if(s.auto_send!==undefined)setAutoSend(s.auto_send);if(s.playback_speed!==undefined)setPlaybackSpeed(Number(s.playback_speed));if(s.conversation_mode)setConversationMode(s.conversation_mode);if(s.correction_intensity)setCorrectionIntensity(s.correction_intensity);}).catch(e=>setNotice(`Settings: ${e}`)); refreshChats();invoke<string[]>('list_installed_models').then(ids=>setModels(current=>current.map(model=>({...model,installed:ids.includes(model.id)})))).catch(e=>setNotice(`Model catalog: ${e}`));},[]);
@@ -317,10 +317,12 @@ export default function App(){
     let encoded=await synthesizeAudio();
     const binary=window.atob(encoded);const bytes=new Uint8Array(binary.length);
     for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
-    source=URL.createObjectURL(new Blob([bytes.buffer],{type:'audio/wav'}));
-    const old=audioCache.current.get(key);if(old)URL.revokeObjectURL(old);audioCache.current.set(key,source);
-    while(audioCache.current.size>3){const candidate=[...audioCache.current.entries()].find(([,url])=>url!==source);if(!candidate)break;audioCache.current.delete(candidate[0]);URL.revokeObjectURL(candidate[1]);}
+    const generatedBlob=new Blob([bytes.buffer],{type:'audio/wav'});
+    source=URL.createObjectURL(generatedBlob);audioBlobCache.current.set(source,generatedBlob);
+    const old=audioCache.current.get(key);if(old){audioBlobCache.current.delete(old);URL.revokeObjectURL(old);}audioCache.current.set(key,source);
+    while(audioCache.current.size>3){const candidate=[...audioCache.current.entries()].find(([,url])=>url!==source);if(!candidate)break;audioCache.current.delete(candidate[0]);audioBlobCache.current.delete(candidate[1]);URL.revokeObjectURL(candidate[1]);}
    }
+   activeAudioBlob.current=audioBlobCache.current.get(source)??null;
    const audio=new Audio(source);audio.volume=audioVolume;audio.playbackRate=generatedAudioSpeed*(selectedModel==='chatterbox-multilingual'?playbackSpeed:1);audio.preservesPitch=true;audioRef.current=audio;setActiveAudioId(m.id);setAudioDuration(0);
    audio.onloadedmetadata=()=>setAudioDuration(Number.isFinite(audio.duration)?audio.duration:0);
    audio.ontimeupdate=()=>setAudioCurrent(audio.currentTime);
@@ -332,12 +334,11 @@ export default function App(){
  }
  function stopAudio(){const audio=audioRef.current;if(audio){audio.pause();audio.currentTime=0;}setAudioCurrent(0);setAudioPlaying(false);}
  async function downloadAudio(){
-  const audio=audioRef.current;if(!audio){setNotice('Play or generate a voice before downloading it.');return;}
+  const blob=activeAudioBlob.current;if(!blob){setNotice('Generate or play a voice before downloading it.');return;}
   try{
    const path=await saveFileDialog({title:'Save generated audio',defaultPath:'kotoba-generated-voice.wav',filters:[{name:'WAV audio',extensions:['wav']}]});
    if(!path)return;
-   const response=await fetch(audio.currentSrc||audio.src);if(!response.ok)throw new Error('Could not read the generated audio.');
-   const audioBase64=await blobToBase64(await response.blob());
+   const audioBase64=await blobToBase64(blob);
    const savedPath=await invoke<string>('save_audio_file',{audioBase64,filePath:path});
    setNotice(`Audio saved to ${savedPath}`);
   }catch(e){setNotice(`Could not save audio: ${e}`);}
@@ -431,3 +432,4 @@ export default function App(){
   </main>
  </div>
 }
+
