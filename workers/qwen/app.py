@@ -34,6 +34,17 @@ LANGUAGES = {"ja":"Japanese", "en":"English", "zh":"Chinese", "ko":"Korean",
              "fr":"French", "de":"German", "es":"Spanish", "it":"Italian",
              "pt":"Portuguese", "ru":"Russian"}
 CHEERFUL_DELIVERY = "Warm, cheerful delivery with a light, upbeat phrase ending."
+# Keep the speaker identity steadier across turns while retaining a little prosodic
+# variation. Qwen's upstream generation API uses sampling by default, and temperature
+# controls how random the generated speech tokens are.
+GENERATION_SETTINGS = {
+    "do_sample": True,
+    "top_k": 40,
+    "top_p": 0.85,
+    "temperature": 0.55,
+    "repetition_penalty": 1.05,
+}
+GENERATION_SEED = 42
 
 
 class SynthesisRequest(BaseModel):
@@ -129,17 +140,22 @@ def synthesize(request: SynthesisRequest):
     try:
         with lock:
             active, kind = load_model(request.engine)
+            # Requests are serialized by `lock`; resetting both CPU and CUDA RNGs makes
+            # identical utterances reproducible and reduces perceived voice drift.
+            torch.manual_seed(GENERATION_SEED)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(GENERATION_SEED)
             language = LANGUAGES.get(request.language, request.language)
             if kind == "custom":
                 generate = checked_method(active, "generate_custom_voice", ("text", "language", "speaker"))
                 wavs, sample_rate = generate(
                     text=request.text, language=language, speaker=request.speaker,
-                    instruct=request.instruct or CHEERFUL_DELIVERY)
+                    instruct=request.instruct or CHEERFUL_DELIVERY, **GENERATION_SETTINGS)
             elif kind == "design":
                 generate = checked_method(active, "generate_voice_design", ("text", "language", "instruct"))
                 wavs, sample_rate = generate(
                     text=request.text, language=language,
-                    instruct=request.instruct or CHEERFUL_DELIVERY)
+                    instruct=request.instruct or CHEERFUL_DELIVERY, **GENERATION_SETTINGS)
             else:
                 if not request.reference_audio:
                     raise HTTPException(400, "Base voice-cloning model requires reference_audio.")
@@ -150,7 +166,8 @@ def synthesize(request: SynthesisRequest):
                 reference_text = request.reference_text.strip() if request.reference_text and request.reference_text.strip() else None
                 wavs, sample_rate = generate(
                     text=request.text, language=language, ref_audio=str(ref),
-                    ref_text=reference_text, x_vector_only_mode=reference_text is None)
+                    ref_text=reference_text, x_vector_only_mode=reference_text is None,
+                    **GENERATION_SETTINGS)
             buf = io.BytesIO()
             sf.write(buf, wavs[0], int(sample_rate), format="WAV", subtype="PCM_16")
             return Response(buf.getvalue(), media_type="audio/wav")

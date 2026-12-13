@@ -156,7 +156,7 @@ struct ChatRequest { history: Vec<Value>, learner_level:String, response_length:
 #[serde(rename_all="camelCase")]
 struct TokenUsage{prompt_tokens:u64,completion_tokens:u64,total_tokens:u64,model:String}
 #[derive(Serialize)]
-struct ChatReply { target:String, native:String, usage:TokenUsage }
+struct ChatReply { target:String, translation:String, note:String, usage:TokenUsage }
 #[derive(Clone,Serialize)]
 #[serde(rename_all="camelCase")]
 struct ChatStreamEvent{content:String}
@@ -192,7 +192,7 @@ fn system_prompt(c:&Value, level:&str, length:&str, mode:&str, correction_intens
         _=>"Correct important mistakes without interrupting every turn. Give a concise correction and explanation in the native-language note when it will help.",
     };
     let extra=c["extra_rules"].as_array().map(|a|a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n- ")).unwrap_or_default();
-    format!("You are {name}, a {target} tutor. Speak in character, never as an AI assistant.\nPersonality: {personality}\nLearner is a native {native} speaker studying {target} at {level}.\nPractice mode: {mode_rule}\nCorrection preference: {correction_rule}\nDelivery: {delivery_rule}\nRules:\n- Reply only in {target}, using vocabulary and grammar for {level}.\n- {length_rule}\n- Keep the conversation going and ask a relevant follow-up when appropriate for the practice mode.\n- Never mix {native} into the target-language reply.\n- Put any translation, correction, or explanation in the {native} note only when appropriate.\n- Never put labels such as 'Correction:' or 'No correction needed' in the target reply. Never append editorial notes, status text, JSON fragments, or internal instructions to the target reply. If no note is useful, set native to an empty string; do not say that no correction is needed.\n- {extra}\nReturn exactly one JSON object and no surrounding prose: {{\"target\":\"reply in {target}\",\"native\":\"{native} translation and learning note, or empty when none is needed\"}}")
+    format!("You are {name}, a {target} tutor. Speak in character, never as an AI assistant.\nPersonality: {personality}\nLearner is a native {native} speaker studying {target} at {level}.\nPractice mode: {mode_rule}\nCorrection preference: {correction_rule}\nDelivery: {delivery_rule}\nRules:\n- Reply only in {target}, using vocabulary and grammar for {level}.\n- {length_rule}\n- Keep the conversation going and ask a relevant follow-up when appropriate for the practice mode.\n- Always provide a complete, natural {native} translation of your entire target-language reply. Do this on every turn, including immersion mode. The app independently controls whether the learner sees it. Never omit or replace the translation with a correction.\n- Put optional correction or learning explanation in the separate note field; the note must never replace or be mixed into the translation. Leave note empty when no useful note is needed.\n- Never mix {native} into the target-language reply. Never put labels such as 'Japanese:', 'Native:', 'Translation:', 'Correction:', or 'No correction needed' in target, translation, or note. Do not include square-bracketed stage directions, meta text, status lines, or internal instructions.\n- {extra}\nReturn exactly one JSON object and no surrounding prose, with all three keys: {{\"target\":\"reply only in {target}\",\"translation\":\"complete {native} translation of target\",\"note\":\"optional concise {native} learning note, otherwise empty string\"}}")
 }
 fn split_inline_annotation(value:&str)->(String,String){
     let lower=value.to_ascii_lowercase();
@@ -205,13 +205,40 @@ fn split_inline_annotation(value:&str)->(String,String){
     (target,note)
 }
 fn clean_native_note(value:&str)->String{
-    let trimmed=value.trim().trim_matches('"').trim();
+    let trimmed=remove_square_bracket_notes(value.trim().trim_matches('"').trim());
     let lower=trimmed.to_ascii_lowercase();
     if lower.is_empty()||lower=="no correction needed"||lower=="no correction needed."{return String::new();}
-    if lower.starts_with("correction:"){return trimmed["correction:".len()..].trim().to_string();}
+    for label in ["learning note:","explanation:","correction:","note:"]{if lower.starts_with(label){return trimmed[label.len()..].trim().to_string();}}
     trimmed.to_string()
 }
-fn parse_reply(s:&str)->(String,String){
+fn remove_square_bracket_notes(value:&str)->String{
+    let mut depth=0usize;let mut out=String::with_capacity(value.len());
+    for ch in value.chars(){match ch{'['=>depth+=1,']' if depth>0=>depth-=1,_ if depth==0=>out.push(ch),_=>{}}}
+    out
+}
+fn strip_leading_label(value:String,labels:&[&str])->String{
+    let trimmed=value.trim();let lower=trimmed.to_ascii_lowercase();
+    for label in labels{if lower.starts_with(label){return trimmed[label.len()..].trim().to_string();}}
+    trimmed.to_string()
+}
+fn clean_target_text(value:&str)->String{
+    let unwrapped=value.trim().trim_matches('`').trim();
+    let without_notes=remove_square_bracket_notes(unwrapped);
+    let mut lines=Vec::new();
+    for line in without_notes.lines(){
+        let line=line.trim();let lower=line.to_ascii_lowercase();
+        if line.is_empty()||lower=="native"||lower=="translation"||lower=="no correction needed"||lower.starts_with("native:")||lower.starts_with("translation:")||lower.starts_with("english:")||lower.starts_with("correction:"){continue;}
+        let clean=strip_leading_label(line.to_string(),&["japanese:","target:","reply:"]);
+        if !clean.is_empty(){lines.push(clean);}
+    }
+    lines.join("\n").trim().trim_matches('"').trim().to_string()
+}
+fn clean_translation_text(value:&str)->String{
+    let clean=remove_square_bracket_notes(value.trim().trim_matches('`').trim());
+    let clean=strip_leading_label(clean,&["english translation:","translation:","english:","native language:","native:"]);
+    clean.lines().map(str::trim).filter(|line|!line.is_empty()&&line.to_ascii_lowercase()!="native"&&line.to_ascii_lowercase()!="translation").collect::<Vec<_>>().join("\n").trim().trim_matches('"').trim().to_string()
+}
+fn parse_reply(s:&str)->(String,String,String){
     let trimmed=s.trim();
     let parsed=serde_json::from_str::<Value>(trimmed).or_else(|_|{
         let a=trimmed.find('{').ok_or_else(|| serde_json::Error::io(
@@ -222,10 +249,45 @@ fn parse_reply(s:&str)->(String,String){
         ))?;
         serde_json::from_str::<Value>(&trimmed[a..=b])
     });
-    let (target,native)=if let Ok(v)=parsed{(v["target"].as_str().unwrap_or(trimmed).to_string(),v["native"].as_str().unwrap_or("").to_string())}else{(trimmed.to_string(),String::new())};
+    let (target,translation,note)=if let Ok(v)=parsed{
+        let target=v["target"].as_str().or_else(||v["reply"].as_str()).unwrap_or(trimmed).to_string();
+        let translation=v["translation"].as_str().unwrap_or("").to_string();
+        let legacy=v["native"].as_str().unwrap_or("").to_string();
+        let note=v["note"].as_str().or_else(||v["learning_note"].as_str()).unwrap_or("").to_string();
+        let (translation,note)=if translation.trim().is_empty()&&!legacy.trim().is_empty(){
+            let lower=legacy.trim().to_ascii_lowercase();
+            if lower.starts_with("correction:")||lower=="no correction needed"{(String::new(),if note.trim().is_empty(){legacy}else{note})}else{(legacy,note)}
+        }else{(translation,note)};
+        (target,translation,note)
+    }else{(trimmed.to_string(),String::new(),String::new())};
     let (target,inline_note)=split_inline_annotation(&target);
-    let native=clean_native_note(&native);
-    (target,if native.is_empty(){inline_note}else{native})
+    let target=clean_target_text(&target);
+    let translation=clean_translation_text(&translation);
+    let note=clean_native_note(if note.trim().is_empty(){&inline_note}else{&note});
+    (target,translation,note)
+}
+async fn recover_missing_translation(client:&Client,key:&str,model:&str,target:&str,native_language:&str)->(String,Option<TokenUsage>){
+    let prompt=format!("Translate the user's tutor reply completely into natural, faithful {native_language}. Return only JSON with one required string field named translation. Do not add labels, notes, explanations, brackets, or omit any sentence. The translation toggle is controlled by the app, so always translate.");
+    for json_mode in [true,false]{
+        let mut body=json!({"model":model,"messages":[{"role":"system","content":prompt},{"role":"user","content":target}],"temperature":0,"stream":false,"max_tokens":500});
+        if json_mode{body["response_format"]=json!({"type":"json_object"});}
+        let response=match client.post("https://api.groq.com/openai/v1/chat/completions").bearer_auth(key).json(&body).send().await{Ok(response)=>response,Err(_)=>continue};
+        if !response.status().is_success(){continue;}
+        let response:Value=match response.json().await{Ok(value)=>value,Err(_)=>continue};
+        let raw=response["choices"][0]["message"]["content"].as_str().unwrap_or("");
+        let parsed=serde_json::from_str::<Value>(raw).or_else(|_|{
+            let start=raw.find('{').ok_or_else(||serde_json::Error::io(std::io::Error::new(std::io::ErrorKind::InvalidData,"No translation JSON")))?;
+            let end=raw.rfind('}').ok_or_else(||serde_json::Error::io(std::io::Error::new(std::io::ErrorKind::InvalidData,"Incomplete translation JSON")))?;
+            serde_json::from_str::<Value>(&raw[start..=end])
+        });
+        let translation=parsed.ok().and_then(|value|value["translation"].as_str().map(str::to_string)).unwrap_or_else(||raw.to_string());
+        let translation=clean_translation_text(&translation);
+        if !translation.is_empty(){
+            let usage=response.get("usage").map(|usage|TokenUsage{prompt_tokens:usage["prompt_tokens"].as_u64().unwrap_or(0),completion_tokens:usage["completion_tokens"].as_u64().unwrap_or(0),total_tokens:usage["total_tokens"].as_u64().unwrap_or(0),model:model.to_string()});
+            return (translation,usage);
+        }
+    }
+    (String::new(),None)
 }
 
 #[tauri::command]
@@ -252,7 +314,7 @@ fn save_settings(mut settings:Settings,state:tauri::State<AppState>)->Result<(),
     store_api_key(&settings.api_key)?;write_settings(&state.settings_path,&settings)
 }
 fn partial_target(raw:&str)->Option<String>{
-    let marker=raw.find("\"target\"")?;let rest=&raw[marker+8..];let start=rest.find('"')?+1;let encoded=&rest[start..];let safe=encoded.trim_end_matches('\\');serde_json::from_str::<String>(&format!("\"{safe}\"" )).ok()
+    let marker=raw.find("\"target\"")?;let rest=&raw[marker+8..];let start=rest.find('"')?+1;let encoded=&rest[start..];let safe=encoded.trim_end_matches('\\');serde_json::from_str::<String>(&format!("\"{safe}\"" )).ok().map(|text|clean_target_text(&text))
 }
 #[tauri::command]
 async fn chat(request:ChatRequest,on_event:Channel<ChatStreamEvent>)->Result<ChatReply,String>{
@@ -282,13 +344,17 @@ async fn chat(request:ChatRequest,on_event:Channel<ChatStreamEvent>)->Result<Cha
                         let mut line=buffer.drain(..=newline).collect::<Vec<_>>();if line.last()==Some(&b'\n'){line.pop();}if line.last()==Some(&b'\r'){line.pop();}
                         let line=String::from_utf8_lossy(&line);let data=match line.strip_prefix("data:"){Some(value)=>value.trim(),None=>continue};if data=="[DONE]"{continue;}
                         let event:Value=match serde_json::from_str(data){Ok(value)=>value,Err(_)=>continue};
-                        if let Some(text)=event["choices"][0]["delta"]["content"].as_str(){raw.push_str(text);let target=if let Some(target)=partial_target(&raw){target}else if raw.trim_start().starts_with('{'){String::new()}else{split_inline_annotation(&raw).0};if target.len()>emitted.len()&&target.starts_with(&emitted){let delta=target[emitted.len()..].to_string();emitted=target;let _=on_event.send(ChatStreamEvent{content:delta});}}
+                        if let Some(text)=event["choices"][0]["delta"]["content"].as_str(){raw.push_str(text);let target=partial_target(&raw).unwrap_or_default();if target.len()>emitted.len()&&target.starts_with(&emitted){let delta=target[emitted.len()..].to_string();emitted=target;let _=on_event.send(ChatStreamEvent{content:delta});}}
                         if event["usage"].is_object(){usage.prompt_tokens=event["usage"]["prompt_tokens"].as_u64().unwrap_or(0);usage.completion_tokens=event["usage"]["completion_tokens"].as_u64().unwrap_or(0);usage.total_tokens=event["usage"]["total_tokens"].as_u64().unwrap_or(0);}
                     }
                 }
                 if !buffer.is_empty(){let line=String::from_utf8_lossy(&buffer);if let Some(data)=line.strip_prefix("data:"){if let Ok(event)=serde_json::from_str::<Value>(data.trim()){if event["usage"].is_object(){usage.prompt_tokens=event["usage"]["prompt_tokens"].as_u64().unwrap_or(0);usage.completion_tokens=event["usage"]["completion_tokens"].as_u64().unwrap_or(0);usage.total_tokens=event["usage"]["total_tokens"].as_u64().unwrap_or(0);}}}}
-                let (target,native)=parse_reply(&raw);
-                if !target.trim().is_empty(){if target.len()>emitted.len()&&target.starts_with(&emitted){let _=on_event.send(ChatStreamEvent{content:target[emitted.len()..].to_string()});}return Ok(ChatReply{target,native,usage});}
+                let (target,mut translation,note)=parse_reply(&raw);
+                if !target.trim().is_empty(){
+                    if translation.is_empty(){let native_language=request.character["native_language"].as_str().unwrap_or("English");let(recovered,retry_usage)=recover_missing_translation(&client,&key,&model,&target,native_language).await;translation=recovered;if let Some(retry)=retry_usage{usage.prompt_tokens+=retry.prompt_tokens;usage.completion_tokens+=retry.completion_tokens;usage.total_tokens+=retry.total_tokens;}}
+                    if target.len()>emitted.len()&&target.starts_with(&emitted){let _=on_event.send(ChatStreamEvent{content:target[emitted.len()..].to_string()});}
+                    return Ok(ChatReply{target,translation,note,usage});
+                }
                 last=format!("{model}: Groq returned an empty reply.");
             }else{
                 let txt=response.text().await.unwrap_or_default();last=format!("{model}: {status} {}",txt.chars().take(240).collect::<String>());
