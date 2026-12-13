@@ -72,14 +72,68 @@ It supports Wayland and X11; GPU and driver combinations still need native valid
 On macOS, `bash scripts/build-macos.sh` creates a universal Intel + Apple Silicon DMG; see
 [`docs/MACOS_SETUP.md`](docs/MACOS_SETUP.md) for signing and microphone details.
 
+## Download and install
+
+Open the [Kotoba releases page](https://github.com/07ishaan/kotoba-desktop/releases/latest)
+and download the package for your operating system. The desktop installer does not include
+Python worker environments or multi-gigabyte TTS model weights. On first launch, open
+**Voice Studio** to install a worker and download a voice model. **Qwen3-TTS 1.7B Base** is
+the default and recommended model; **Chatterbox Multilingual** is an alternative.
+
+> **Release status:** The repository currently has no published binary release assets. These
+> are the install steps for when packages are attached to a release. To run Kotoba now, build
+> it from source using the platform guides linked below.
+
+### Windows 10/11
+
+1. From the latest release, download the Windows **NSIS `.exe` installer**.
+2. Open the downloaded installer and follow the per-user setup. No administrator account is
+   normally needed.
+3. Launch **Kotoba** from the Start menu. WebView2 is required and is normally already
+   available on Windows 10/11.
+4. In **Settings**, enter your Groq API key for chat and hosted Whisper transcription.
+5. In **Voice Studio**, install the TTS worker, then download **Qwen3-TTS 1.7B Base** (or
+   choose another model). Model weights are a separate download.
+
+For development prerequisites or a local build, see [Windows setup](docs/WINDOWS_SETUP.md).
+
+### Linux (including Bazzite)
+
+1. From the latest release, choose the package matching your system: **Flatpak** when
+   available, otherwise **AppImage**, **RPM** (Fedora/Bazzite), or **DEB** (Debian/Ubuntu).
+2. Install or open the downloaded package using your desktop's software installer. For an
+   AppImage, mark the file as executable before launching it.
+3. On Bazzite, prefer the Flatpak package when published; an RPM installation uses
+   `rpm-ostree` and requires a reboot.
+4. Launch **Kotoba** from the application menu, configure the Groq API key in **Settings**,
+   then install the worker and download **Qwen3-TTS 1.7B Base** in **Voice Studio**.
+
+Linux packages require WebKitGTK and desktop portal/audio support. Flatpak, RPM, and
+AppImage availability depends on the release assets. See [Linux and Bazzite setup](docs/LINUX_BAZZITE_SETUP.md)
+for package-specific details and known validation limits.
+
+### macOS (Intel and Apple Silicon)
+
+1. From the latest release, download the universal **`.dmg`** for Intel Macs or Apple silicon
+   Macs.
+2. Open the DMG and drag **Kotoba** into **Applications**.
+3. Launch Kotoba from Applications. If macOS blocks an unsigned build, use the documented
+   Gatekeeper approval steps in [macOS setup](docs/MACOS_SETUP.md); public release builds
+   should be signed and notarized.
+4. Enter your Groq API key in **Settings**, then install the worker and download
+   **Qwen3-TTS 1.7B Base** from **Voice Studio**.
+
+The universal DMG is built on macOS and contains both Intel and Apple silicon code. See
+[macOS setup](docs/MACOS_SETUP.md) for signing and first-run details.
+
 ## TTS model manager
 
 The initial catalog includes:
-- Chatterbox Multilingual (default; 0.5B family)
+- Qwen3-TTS 12Hz 1.7B Base (default and recommended; voice cloning)
+- Chatterbox Multilingual (alternative; 0.5B family)
 - Qwen3-TTS 12Hz 0.6B CustomVoice
 - Qwen3-TTS 12Hz 1.7B CustomVoice
 - Qwen3-TTS 12Hz 1.7B VoiceDesign
-- Qwen3-TTS 12Hz 1.7B Base (voice cloning)
 
 Qwen3-TTS supports voice design, custom voice and voice cloning, including Japanese.
 The 1.7B variants can be demanding. With an RTX 3060 12GB, start with 0.6B and
