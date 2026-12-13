@@ -136,9 +136,11 @@ The initial catalog includes:
 - Qwen3-TTS 12Hz 1.7B VoiceDesign
 
 Qwen3-TTS supports voice design, custom voice and voice cloning, including Japanese.
-The 1.7B variants can be demanding. With an RTX 3060 12GB, start with 0.6B and
-test 1.7B using reduced precision and short utterances. Actual VRAM depends on
-runtime, sequence length, attention implementation, and concurrent GPU workloads.
+For a rough planning estimate, Qwen3-TTS 1.7B Base uses about **6 GB of VRAM** and
+Chatterbox Multilingual about **5 GB of VRAM**. These are approximate figures: actual use
+depends on runtime, sequence length, attention implementation, precision, and other GPU
+workloads. The 1.7B variants can be demanding. With an RTX 3060 12GB, start with 0.6B and
+test 1.7B using reduced precision and short utterances.
 Do not load multiple large TTS models into VRAM simultaneously.
 
 Model weights are downloaded from Hugging Face using `hf download`. Check each model's
