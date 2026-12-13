@@ -34,17 +34,13 @@ LANGUAGES = {"ja":"Japanese", "en":"English", "zh":"Chinese", "ko":"Korean",
              "fr":"French", "de":"German", "es":"Spanish", "it":"Italian",
              "pt":"Portuguese", "ru":"Russian"}
 CHEERFUL_DELIVERY = "Warm, cheerful delivery with a light, upbeat phrase ending."
-# Keep the speaker identity steadier across turns while retaining a little prosodic
-# variation. Qwen's upstream generation API uses sampling by default, and temperature
-# controls how random the generated speech tokens are.
+# Greedy decoding prioritizes a stable voice identity across turns over sampling-based
+# prosodic variation. Qwen enables sampling by default in its generation configuration.
 GENERATION_SETTINGS = {
-    "do_sample": True,
-    "top_k": 40,
-    "top_p": 0.85,
-    "temperature": 0.55,
+    "do_sample": False,
+    "subtalker_dosample": False,
     "repetition_penalty": 1.05,
 }
-GENERATION_SEED = 42
 
 
 class SynthesisRequest(BaseModel):
@@ -140,11 +136,6 @@ def synthesize(request: SynthesisRequest):
     try:
         with lock:
             active, kind = load_model(request.engine)
-            # Requests are serialized by `lock`; resetting both CPU and CUDA RNGs makes
-            # identical utterances reproducible and reduces perceived voice drift.
-            torch.manual_seed(GENERATION_SEED)
-            if torch.cuda.is_available():
-                torch.cuda.manual_seed_all(GENERATION_SEED)
             language = LANGUAGES.get(request.language, request.language)
             if kind == "custom":
                 generate = checked_method(active, "generate_custom_voice", ("text", "language", "speaker"))
