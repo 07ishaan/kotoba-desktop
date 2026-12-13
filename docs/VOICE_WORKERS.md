@@ -44,10 +44,13 @@ recommended; the worker must be able to decode any other selected format. Qwen
 CustomVoice and VoiceDesign do not use this reference clip. For Qwen Base, Kotoba uses
 x-vector-only cloning if the optional reference transcript is blank; entering the exact
 spoken words enables Qwen's ICL mode and can improve cloning quality.
-Qwen requests use greedy decoding to avoid sampling-based voice variation. For Qwen Base,
-add the exact transcript for the same reference clip in Character Studio; without it, the
-worker uses speaker-embedding-only mode, which can clone less consistently. Keep the same
-saved character and reference clip between turns.
+Qwen uses the upstream recommended sampling path with a fixed seed for repeatable
+decoding. Base voice-clone prompts are cached for recently used reference clips, avoiding
+re-encoding the same speaker audio on every reply; the cache is cleared when the model is
+unloaded or switched. Generation uses non-streaming text mode to avoid the extra simulated
+streaming work. For Qwen Base, add the exact transcript for the same reference clip in
+Character Studio; without it, the worker uses speaker-embedding-only mode, which can clone
+less consistently. Keep the same saved character and reference clip between turns.
 
 Qwen works with Python 3.11 or newer; the upstream guide recommends Python 3.12.
 Kotoba currently uses Python 3.11 for its Qwen environment so it works on systems
@@ -111,3 +114,4 @@ Qwen uses `Qwen3TTSModel.from_pretrained` and chooses `generate_custom_voice`,
 These upstream libraries can change. Install pinned, tested versions before release and
 validate function signatures in each isolated environment. No inference run was possible
 in the current environment.
+
