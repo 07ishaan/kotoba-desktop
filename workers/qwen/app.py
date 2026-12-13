@@ -9,6 +9,7 @@ import signal
 import threading
 import time
 import traceback
+from collections import OrderedDict
 from pathlib import Path
 
 import soundfile as sf
@@ -21,6 +22,7 @@ app = FastAPI(title="Kotoba Qwen3-TTS Worker")
 lock = threading.Lock()
 model = None
 model_id: str | None = None
+voice_prompt_cache: OrderedDict[tuple, object] = OrderedDict()
 loading_model: str | None = None
 last_load_error: str | None = None
 MODEL_ROOT = Path(os.environ.get("KOTOBA_MODEL_ROOT", "models"))
@@ -34,13 +36,15 @@ LANGUAGES = {"ja":"Japanese", "en":"English", "zh":"Chinese", "ko":"Korean",
              "fr":"French", "de":"German", "es":"Spanish", "it":"Italian",
              "pt":"Portuguese", "ru":"Russian"}
 CHEERFUL_DELIVERY = "Warm, cheerful delivery with a light, upbeat phrase ending."
-# Greedy decoding prioritizes a stable voice identity across turns over sampling-based
-# prosodic variation. Qwen enables sampling by default in its generation configuration.
+# Keep Qwen's recommended sampling path, while fixing the seed for repeatable
+# decoding. Reuse the encoded speaker prompt below so reference audio isn't encoded
+# again for every reply.
 GENERATION_SETTINGS = {
-    "do_sample": False,
-    "subtalker_dosample": False,
+    "do_sample": True,
+    "subtalker_dosample": True,
     "repetition_penalty": 1.05,
 }
+VOICE_PROMPT_CACHE_SIZE = 3
 
 
 class SynthesisRequest(BaseModel):
@@ -78,6 +82,7 @@ def load_model(selected_id: str):
         del model
         model = None
         model_id = None
+        voice_prompt_cache.clear()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
     from qwen_tts import Qwen3TTSModel
@@ -136,6 +141,11 @@ def synthesize(request: SynthesisRequest):
     try:
         with lock:
             active, kind = load_model(request.engine)
+            # Identical seed/settings make decoding repeatable without forcing slow
+            # greedy decoding. Synthesis is serialized, so global RNG seeding is safe.
+            torch.manual_seed(42)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(42)
             language = LANGUAGES.get(request.language, request.language)
             if kind == "custom":
                 generate = checked_method(active, "generate_custom_voice", ("text", "language", "speaker"))
@@ -155,10 +165,27 @@ def synthesize(request: SynthesisRequest):
                     raise HTTPException(400, "Reference audio file does not exist.")
                 generate = checked_method(active, "generate_voice_clone", ("text", "language", "ref_audio", "ref_text", "x_vector_only_mode"))
                 reference_text = request.reference_text.strip() if request.reference_text and request.reference_text.strip() else None
-                wavs, sample_rate = generate(
-                    text=request.text, language=language, ref_audio=str(ref),
-                    ref_text=reference_text, x_vector_only_mode=reference_text is None,
-                    **GENERATION_SETTINGS)
+                stat = ref.stat()
+                cache_key = (request.engine, str(ref), stat.st_mtime_ns, stat.st_size, reference_text)
+                prompt = voice_prompt_cache.get(cache_key)
+                if prompt is None and hasattr(active, "create_voice_clone_prompt") and "voice_clone_prompt" in inspect.signature(generate).parameters:
+                    create_prompt = checked_method(active, "create_voice_clone_prompt", ("ref_audio", "ref_text", "x_vector_only_mode"))
+                    prompt = create_prompt(ref_audio=str(ref), ref_text=reference_text,
+                                           x_vector_only_mode=reference_text is None)
+                    voice_prompt_cache[cache_key] = prompt
+                    voice_prompt_cache.move_to_end(cache_key)
+                    while len(voice_prompt_cache) > VOICE_PROMPT_CACHE_SIZE:
+                        voice_prompt_cache.popitem(last=False)
+                if prompt is not None:
+                    wavs, sample_rate = generate(
+                        text=request.text, language=language, voice_clone_prompt=prompt,
+                        non_streaming_mode=True, **GENERATION_SETTINGS)
+                else:
+                    # Older qwen-tts versions don't expose prebuilt prompt support.
+                    wavs, sample_rate = generate(
+                        text=request.text, language=language, ref_audio=str(ref),
+                        ref_text=reference_text, x_vector_only_mode=reference_text is None,
+                        non_streaming_mode=True, **GENERATION_SETTINGS)
             buf = io.BytesIO()
             sf.write(buf, wavs[0], int(sample_rate), format="WAV", subtype="PCM_16")
             return Response(buf.getvalue(), media_type="audio/wav")
@@ -168,6 +195,7 @@ def synthesize(request: SynthesisRequest):
         global model, model_id
         model = None
         model_id = None
+        voice_prompt_cache.clear()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         raise HTTPException(503, "Qwen3-TTS ran out of GPU memory. Close other GPU workloads or select CPU.") from exc
@@ -182,6 +210,7 @@ def synthesize(request: SynthesisRequest):
 def unload():
     global model, model_id
     with lock:
+        voice_prompt_cache.clear()
         if model is not None:
             del model
             model = None
@@ -189,3 +218,4 @@ def unload():
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
     return {"ok": True, "model_loaded": False}
+
