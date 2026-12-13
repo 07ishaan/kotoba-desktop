@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Kotoba
+Comment=AI-powered Japanese language tutor
+Exec=voice-language-tutor
+Icon=com.ishaan.voicelanguagetutor
+Terminal=false
+Type=Application
+Categories=Education;Languages;
+StartupNotify=true

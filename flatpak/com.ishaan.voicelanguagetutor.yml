@@ -1,0 +1,51 @@
+app-id: com.ishaan.voicelanguagetutor
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node22
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: voice-language-tutor
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --device=all
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.portal.Desktop
+build-options:
+  append-path: /usr/lib/sdk/node22/bin:/usr/lib/sdk/rust-stable/bin
+modules:
+  - name: kotoba
+    buildsystem: simple
+    build-commands:
+      - npm ci
+      - npm run tauri build -- --config src-tauri/tauri.linux.conf.json --bundles deb
+      - mkdir -p deb-extract
+      - deb_file="$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -print -quit)"; test -n "$deb_file"; ar -x "$deb_file" --output deb-extract
+      - data_archive="$(find deb-extract -maxdepth 1 -type f -name 'data.tar.*' -print -quit)"; test -n "$data_archive"; mkdir -p deb-extract/data; tar -xf "$data_archive" -C deb-extract/data
+      - install -Dm755 deb-extract/data/usr/bin/voice-language-tutor /app/bin/voice-language-tutor
+      - mkdir -p "/app/lib/Voice Language Tutor"; cp -a "deb-extract/data/usr/lib/Voice Language Tutor/." "/app/lib/Voice Language Tutor/"
+      - find "/app/lib/Voice Language Tutor" -type f -exec chmod a+r {} \;
+      - install -Dm644 flatpak/com.ishaan.voicelanguagetutor.metainfo.xml /app/share/metainfo/com.ishaan.voicelanguagetutor.metainfo.xml
+      - install -Dm644 flatpak/com.ishaan.voicelanguagetutor.desktop /app/share/applications/com.ishaan.voicelanguagetutor.desktop
+      - install -Dm644 src-tauri/icons/icon.png /app/share/icons/hicolor/512x512/apps/com.ishaan.voicelanguagetutor.png
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - .env
+          - .env.local
+          - .flatpak-build
+          - .flatpak-repo
+          - .flatpak-builder
+          - node_modules
+          - dist
+          - src-tauri/target
+          - .venv
+          - workers/**/.venv
+          - workers/**/models

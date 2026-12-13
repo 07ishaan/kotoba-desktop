@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Kotoba
+Comment=Practice Japanese with your personal AI tutor
+Exec={{exec}}{{exec_arg}}
+Icon={{icon}}
+Terminal=false
+Type=Application
+Categories=Education;
+StartupNotify=true

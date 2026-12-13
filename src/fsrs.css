@@ -1,0 +1,35 @@
+.fsrsRatings {
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.fsrsRatings button {
+  min-width: 74px;
+  min-height: 40px;
+  justify-content: center;
+}
+
+.fsrsRatings button:first-child {
+  border-color: #87535d;
+  color: #f1b8c1;
+}
+
+.fsrsRatings button:first-child:hover {
+  background: #462a32;
+}
+
+.fsrsRatings button:last-child {
+  background: #d0bcff;
+  color: #381e72;
+}
+
+.reviewCard .fieldHint {
+  margin: 8px 0 2px;
+}
+
+@media (max-width: 600px) {
+  .fsrsRatings button {
+    flex: 1 1 calc(50% - 10px);
+  }
+}

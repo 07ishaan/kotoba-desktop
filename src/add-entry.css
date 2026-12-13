@@ -1,0 +1,115 @@
+.addEntryMenuWrap {
+  position: relative;
+  min-width: 0;
+}
+
+.learningPage .addEntryMenuWrap > .primary {
+  width: 100%;
+  min-height: 42px;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.addEntryOptions {
+  position: absolute;
+  z-index: 30;
+  right: 0;
+  bottom: calc(100% + 10px);
+  width: min(320px, 82vw);
+  padding: 16px;
+  border: 1px solid var(--m3-outline);
+  border-radius: 22px;
+  background: var(--m3-surface-high);
+  box-shadow: 0 18px 48px #0008;
+  color: var(--m3-on-surface);
+  animation: addEntryReveal .16s cubic-bezier(.2,.8,.2,1);
+  transform-origin: bottom right;
+}
+
+.addEntryOptions > strong {
+  display: block;
+  margin: 0 2px 12px;
+  font-size: 13px;
+}
+
+.addEntryManual,
+.addEntryLevels button {
+  min-height: 38px;
+  border: 1px solid var(--m3-outline-soft);
+  border-radius: 13px;
+  background: var(--m3-surface-container);
+  color: var(--m3-primary);
+  transition: background .16s ease, border-color .16s ease, transform .16s ease;
+}
+
+.addEntryManual {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+}
+
+.addEntryDivider {
+  display: block;
+  margin: 15px 2px 9px;
+  color: var(--m3-muted);
+  font-size: 10px;
+}
+
+.addEntryImporting {
+  display: block;
+  margin: 0 2px 10px;
+  color: var(--m3-secondary);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.addEntryLevels {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.addEntryLevels button {
+  padding: 0 6px;
+  color: var(--m3-on-surface);
+}
+
+.addEntryManual:hover,
+.addEntryLevels button:hover {
+  border-color: var(--m3-primary);
+  background: var(--m3-primary-container);
+  color: var(--m3-on-primary-container);
+  transform: translateY(-1px);
+}
+
+.addEntryLevels button:disabled {
+  cursor: wait;
+  opacity: .55;
+}
+
+.learningShowMore {
+  align-self: center;
+  min-height: 38px;
+  border: 1px solid var(--m3-outline-soft);
+  border-radius: 999px;
+  background: var(--m3-surface-container);
+  color: var(--m3-primary);
+  padding: 0 16px;
+}
+
+.learningShowMore:hover {
+  border-color: var(--m3-primary);
+  background: var(--m3-primary-container);
+}
+
+@keyframes addEntryReveal {
+  from { opacity: 0; transform: translateY(5px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .addEntryOptions { animation: none; }
+  .addEntryManual, .addEntryLevels button { transition: none; }
+}

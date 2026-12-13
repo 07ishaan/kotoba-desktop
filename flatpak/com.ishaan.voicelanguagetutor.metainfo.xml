@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.ishaan.voicelanguagetutor</id>
+  <launchable type="desktop-id">com.ishaan.voicelanguagetutor.desktop</launchable>
+  <name>Kotoba</name>
+  <summary>Practice Japanese with an AI language tutor</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="com.ishaan">
+    <name>Kotoba contributors</name>
+  </developer>
+  <description>
+    <p>Practice Japanese conversation, speaking, vocabulary, grammar, kanji, and JLPT study with configurable AI characters and local text-to-speech workers.</p>
+    <p>Chat and speech recognition use online services when configured. Chatterbox and Qwen3-TTS workers and model weights are installed separately.</p>
+  </description>
+  <provides>
+    <binary>voice-language-tutor</binary>
+  </provides>
+</component>

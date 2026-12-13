@@ -1,0 +1,182 @@
+"""Create isolated worker environments and run them on loopback only."""
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import time
+import venv
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+ENGINES = {"chatterbox": ("chatterbox", 11, 17494), "qwen": ("qwen", 11, 17495)}
+TORCH_CUDA_INDEX = "https://download.pytorch.org/whl/cu124"
+
+
+def nvidia_available() -> bool:
+    if os.environ.get("KOTOBA_DEVICE", "auto").lower() == "cpu":
+        return False
+    nvidia_smi = shutil.which("nvidia-smi")
+    if not nvidia_smi:
+        return os.environ.get("KOTOBA_DEVICE", "auto").lower() == "cuda"
+    try:
+        result = subprocess.run([nvidia_smi, "-L"], capture_output=True, text=True, timeout=10)
+        return result.returncode == 0 and "GPU" in result.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def data_dir() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    result = base / "VoiceLanguageTutor"
+    result.mkdir(parents=True, exist_ok=True)
+    return result
+
+
+def environment(engine: str) -> Path:
+    return data_dir() / "workers" / engine / ".venv"
+
+
+def executable(engine: str) -> Path:
+    env = environment(engine)
+    return env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def windows_worker_processes(python_exe: Path) -> list[int]:
+    """Find venv launcher processes by executable path without matching other Python apps."""
+    if os.name != "nt":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessEntry32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry32W)]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry32W)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if snapshot == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    target = os.path.normcase(os.path.abspath(str(python_exe)))
+    matches: list[int] = []
+    try:
+        entry = ProcessEntry32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            process = kernel32.OpenProcess(0x1000, False, entry.th32ProcessID)
+            if process:
+                try:
+                    image = ctypes.create_unicode_buffer(32768)
+                    size = wintypes.DWORD(len(image))
+                    if kernel32.QueryFullProcessImageNameW(process, 0, image, ctypes.byref(size)):
+                        if os.path.normcase(os.path.abspath(image.value)) == target:
+                            matches.append(int(entry.th32ProcessID))
+                finally:
+                    kernel32.CloseHandle(process)
+            more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return matches
+
+
+def stop_stale_windows_worker(engine: str) -> None:
+    if os.name != "nt":
+        return
+    python = executable(engine)
+    for _ in range(10):
+        pids = windows_worker_processes(python)
+        if not pids:
+            return
+        for pid in pids:
+            print(f"Stopping leftover {engine} worker process {pid} before environment repair…")
+            subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
+        time.sleep(0.4)
+    if windows_worker_processes(python):
+        raise RuntimeError(f"The {engine} worker is still using its Python environment. Close Kotoba and stop the worker in Task Manager, then retry repair.")
+
+
+def install(engine: str) -> int:
+    folder, required, _ = ENGINES[engine]
+    if sys.version_info.major != 3 or sys.version_info.minor != required:
+        print(f"{engine} requires Python 3.{required}; this interpreter is {platform.python_version()}.", file=sys.stderr)
+        return 2
+    env = environment(engine)
+    env.parent.mkdir(parents=True, exist_ok=True)
+    stop_stale_windows_worker(engine)
+    venv.EnvBuilder(with_pip=True).create(env)
+    python = executable(engine)
+    requirements = ROOT / folder / "requirements.txt"
+    subprocess.run([str(python), "-m", "pip", "install", "--upgrade", "pip", "wheel"], check=True)
+    if engine == "chatterbox":
+        # Perth still imports pkg_resources, which setuptools removed in 81.
+        subprocess.run([str(python), "-m", "pip", "install", "setuptools<81"], check=True)
+        # Chatterbox requires NumPy < 2 on Python 3.11.
+        subprocess.run([str(python), "-m", "pip", "install", "numpy>=1.24,<2.0"], check=True)
+    subprocess.run([str(python), "-m", "pip", "install", "-r", str(requirements)], check=True)
+    if engine in ("chatterbox", "qwen") and nvidia_available():
+        print(f"NVIDIA GPU detected; installing CUDA-enabled PyTorch 2.6.0 (CUDA 12.4 wheels) for {engine}…")
+        cuda_packages = ["torch==2.6.0", "torchaudio==2.6.0"]
+        if engine == "chatterbox":
+            cuda_packages.append("torchvision==0.21.0")
+        subprocess.run([
+            str(python), "-m", "pip", "install", "--force-reinstall",
+            *cuda_packages, "--index-url", TORCH_CUDA_INDEX,
+            "--extra-index-url", "https://pypi.org/simple",
+        ], check=True)
+    print(f"Installed {engine} worker environment at {env}")
+    return 0
+
+
+def run(engine: str, port: int | None) -> int:
+    folder, _, default_port = ENGINES[engine]
+    python = executable(engine)
+    if not python.is_file():
+        print(f"Worker environment missing. Install it with: python workers/manage.py install {engine}", file=sys.stderr)
+        return 2
+    env = os.environ.copy()
+    env["KOTOBA_MODEL_ROOT"] = str(data_dir() / "models")
+    env.setdefault("KOTOBA_DEVICE", "auto")
+    env.setdefault("HF_HOME", str(data_dir() / "huggingface"))
+    return subprocess.call([str(python), "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port or default_port)], cwd=ROOT / folder, env=env)
+
+
+def main() -> int:
+    if len(sys.argv) < 3 or sys.argv[1] not in ("install", "run"):
+        print("Usage: python workers/manage.py install <chatterbox|qwen> | run <chatterbox|qwen> [port]")
+        return 2
+    action, engine = sys.argv[1:3]
+    if engine not in ENGINES:
+        print(f"Unknown engine {engine!r}; choose chatterbox or qwen.", file=sys.stderr)
+        return 2
+    if action == "install":
+        return install(engine)
+    if action == "run":
+        return run(engine, int(sys.argv[3]) if len(sys.argv) > 3 else None)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
