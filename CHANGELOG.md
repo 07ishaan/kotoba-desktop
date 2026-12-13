@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed WAV saving to use the generated audio Blob directly instead of re-fetching its
+  temporary WebView blob URL, which could fail in the desktop webview.
+- Reduced Qwen response latency by reusing encoded Base reference-voice prompts, switching
+  off simulated streaming input, and restoring upstream recommended sampling with a fixed
+  seed instead of slow/stiff greedy decoding. Cache clears on model unload, switch, and OOM.
 - Added a universal macOS DMG build for Intel and Apple Silicon, macOS Keychain storage,
   microphone usage text, and SHA-256-verified per-architecture Python bootstrap. macOS
   worker inference currently uses CPU; signing/notarization credentials and Mac hardware
@@ -123,3 +128,4 @@ no Bazzite filesystem is available in this environment. Qwen inference and cross
   microphone behavior also remain unverified.
 
 - Added five-second auto-dismiss for bottom-right notifications, JLPT-level filtering for vocabulary, grammar, and kanji JSON/.txt imports, and a responsive, grouped learning toolbar to give multi-action pages more room.
+
