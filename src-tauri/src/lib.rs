@@ -765,7 +765,7 @@ async fn start_worker(engine:String,app:tauri::AppHandle,state:tauri::State<'_,W
     #[cfg(windows)]
     {use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}
     #[cfg(any(target_os="linux",target_os="macos"))]
-    {use std::os::unix::process::CommandExt;command.as_std_mut().process_group(0);}
+    {use std::os::unix::process::CommandExt;command.process_group(0);}
     {
         let mut children=state.children.lock().map_err(|e|e.to_string())?;
         if let Some(mut previous)=children.remove(other){terminate_process_tree(&mut previous);}
