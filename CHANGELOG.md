@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added the Hugging Face Xet transfer backend and high-performance mode to model downloads,
+  repairing older CLI setups that lack Xet. Voice Studio distinguishes first-time transfer
+  setup and updates progress whenever bytes arrive.
+
 - Added a GitHub Actions workflow to build Linux RPM/DEB/AppImage installers and a universal
   macOS DMG for Intel and Apple Silicon, with downloadable 30-day artifacts.
 - Fixed the macOS build script's trailing line ending so successful DMG builds also finish
