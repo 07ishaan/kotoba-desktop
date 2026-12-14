@@ -3,15 +3,18 @@
 Desktop model catalog metadata currently lives in `src/App.tsx`. The Rust download
 command accepts a limited set of model IDs and invokes a Kotoba-managed Hugging Face `hf`
 CLI environment. On the first model download, Kotoba provisions Python 3.11 if needed and
-downloads `huggingface_hub[cli]` into an isolated, lightweight environment. No separate
-global CLI installation or TTS worker installation is required before downloading a model.
+downloads `huggingface_hub[cli,hf_xet]` plus `hf_xet>=1.7` into an isolated environment.
+The Xet backend provides chunked transfers, with high-performance mode enabled while
+models download. Voice Studio identifies first-time setup separately. No separate global
+CLI installation or TTS worker installation is required before downloading a model.
 Model files are stored below the app's local data directory under `models/<model-id>`;
 worker and CLI environments use the same base directory.
 
 Before downloading, review the model card and license. Model weights are not included in
-the desktop installer. Do not run scripts from downloaded repositories. Current gaps:
-
-- Download progress, cancellation, and checksum/manifest verification are not implemented.
+the desktop installer. Do not run scripts from downloaded repositories. Downloads support
+progress, cancellation, resume, and SHA-256 verification. Progress is estimated from local
+file sizes, and checksum verification reads model files after transfer, which can take extra
+time for large models. Remaining gaps:
 - Installed-state discovery checks the completion marker and expected weight files.
 - The Rust command validates the requested model ID against its official repository.
 - Removing the app-local model directory may leave blobs in the shared Hugging Face
