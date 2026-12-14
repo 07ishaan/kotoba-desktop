@@ -31,7 +31,7 @@ struct Settings {
     #[serde(default, skip_serializing_if="Option::is_none")]
     ui_zoom: Option<f32>,
 }
-struct AppState { db: Mutex<Connection>, settings_path: PathBuf, download_cancellations:Mutex<HashMap<String,Arc<AtomicBool>>> }
+struct AppState { db: Mutex<Connection>, settings_path: PathBuf, download_cancellations:Mutex<HashMap<String,Arc<AtomicBool>>>, hf_cli_install:tokio::sync::Mutex<()> }
 #[derive(Serialize, Deserialize)]
 struct DataBackup { format_version:u32, created_at:String, settings:Settings, database_base64:String, voice_references:Vec<BackupReference> }
 #[derive(Serialize, Deserialize)]
@@ -480,7 +480,7 @@ async fn cancel_model_download(model_id:String,state:tauri::State<'_,AppState>)-
     let flag=downloads.get(&model_id).ok_or("No active download for this model.")?;flag.store(true,Ordering::SeqCst);Ok(())
 }
 #[tauri::command]
-async fn download_tts_model(model_id:String,repo:String,on_progress:Channel<ModelDownloadProgress>,state:tauri::State<'_,AppState>)->Result<String,String>{
+async fn download_tts_model(model_id:String,repo:String,on_progress:Channel<ModelDownloadProgress>,app:tauri::AppHandle,state:tauri::State<'_,AppState>)->Result<String,String>{
     let allowed=[("chatterbox-multilingual","ResembleAI/chatterbox"),("qwen3-tts-0.6b-custom","Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"),("qwen3-tts-1.7b-custom","Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"),("qwen3-tts-1.7b-design","Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"),("qwen3-tts-1.7b-base","Qwen/Qwen3-TTS-12Hz-1.7B-Base")];
     if !allowed.iter().any(|(id,official_repo)|*id==model_id&&*official_repo==repo){return Err("Unknown model identifier or repository.".into());}
     let flag=Arc::new(AtomicBool::new(false));{
@@ -497,7 +497,8 @@ async fn download_tts_model(model_id:String,repo:String,on_progress:Channel<Mode
         let total=manifest.as_array().ok_or("Invalid model manifest returned by Hugging Face.")?.iter().filter_map(|item|item["size"].as_u64()).sum::<u64>();
         if total==0{return Err("The model manifest did not include file sizes.".into());}
         let dir=app_dir().join("models").join(&model_id);fs::create_dir_all(&dir).map_err(|e|e.to_string())?;let _=fs::remove_file(dir.join(".kotoba-installed"));
-        let mut command=tokio::process::Command::new("hf");command.args(["download",&repo,"--local-dir"]).arg(&dir).env("HF_HOME",app_dir().join("huggingface")).stdout(Stdio::null()).stderr(Stdio::null());
+        let hf_cli={let _setup_guard=state.hf_cli_install.lock().await;ensure_huggingface_cli(&app).await?};
+        let mut command=tokio::process::Command::new(hf_cli);command.args(["download",&repo,"--local-dir"]).arg(&dir).env("HF_HOME",app_dir().join("huggingface")).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]{command.creation_flags(0x08000000);}
         let mut child=command.spawn().map_err(|e|format!("Hugging Face CLI 'hf' not found. Install it in the managed Qwen environment or add it to PATH: {e}"))?;
         let mut last_percent=0.0f64;
@@ -553,6 +554,36 @@ fn worker_details(engine:&str)->Result<(&'static str,u16),String>{
 fn worker_python(engine:&str)->PathBuf{
     let root=app_dir().join("workers").join(engine).join(".venv");
     if cfg!(windows){root.join("Scripts").join("python.exe")}else{root.join("bin").join("python")}
+}
+fn huggingface_cli()->Option<PathBuf>{
+    let executable=if cfg!(windows){"hf.exe"}else{"hf"};
+    for engine in ["hf-cli","qwen","chatterbox"]{
+        if let Some(scripts)=worker_python(engine).parent(){
+            let candidate=scripts.join(executable);
+            if candidate.is_file(){return Some(candidate);}
+        }
+    }
+    std::env::var_os("PATH").and_then(|path|std::env::split_paths(&path).map(|directory|directory.join(executable)).find(|candidate|candidate.is_file()))
+}
+async fn ensure_huggingface_cli(app:&tauri::AppHandle)->Result<PathBuf,String>{
+    if let Some(cli)=huggingface_cli(){return Ok(cli);}
+    let script=worker_manager_script(app)?;
+    #[cfg(windows)]
+    let python=ensure_python311().await?;
+    #[cfg(any(target_os="linux",target_os="macos"))]
+    let python=ensure_python311().await?;
+    #[cfg(not(any(windows,target_os="linux",target_os="macos")))]
+    let python=PathBuf::from("python3.11");
+    let mut command=tokio::process::Command::new(python);
+    command.args([script.display().to_string(),"install".into(),"hf-cli".into()]);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    let output=command.output().await.map_err(|e|format!("Could not start setup for the Hugging Face CLI: {e}"))?;
+    if !output.status.success(){
+        let detail=String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Could not download the Hugging Face CLI: {}",detail.chars().rev().take(2000).collect::<String>().chars().rev().collect::<String>()));
+    }
+    huggingface_cli().ok_or_else(||"Hugging Face CLI setup reported success, but its managed executable was not found.".into())
 }
 fn worker_environment_ready(engine:&str)->bool{
     let engine_module=if engine=="qwen"{"qwen_tts"}else{"chatterbox"};
@@ -1242,7 +1273,7 @@ fn restore_data_backup(file_path:String,state:tauri::State<AppState>)->Result<St
 pub fn run(){
     let dir=app_dir();let db=Connection::open(dir.join("tutor.sqlite3")).expect("open app database");
     initialize_database(&db).expect("initialize app database");
-    let state=AppState{db:Mutex::new(db),settings_path:dir.join("settings.json"),download_cancellations:Mutex::new(HashMap::new())};
+    let state=AppState{db:Mutex::new(db),settings_path:dir.join("settings.json"),download_cancellations:Mutex::new(HashMap::new()),hf_cli_install:tokio::sync::Mutex::new(())};
     let app=tauri::Builder::default().plugin(tauri_plugin_dialog::init()).manage(state).manage(WorkerState::default())
         .on_window_event(|window,event|{
             if matches!(event,tauri::WindowEvent::CloseRequested{..}){
@@ -1258,3 +1289,4 @@ pub fn run(){
         }
     });
 }
+
