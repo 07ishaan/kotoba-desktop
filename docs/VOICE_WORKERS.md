@@ -30,6 +30,8 @@ existing CPU-only worker; model weights remain in the separate app data model di
 Without an NVIDIA GPU, the installer keeps the regular PyTorch CPU build. On Windows,
 repair first stops Kotoba-owned worker process trees and checks for leftover worker
 launchers before recreating the virtual environment.
+Voice Studio provisions the Hugging Face `hf` CLI into a separate lightweight environment
+automatically the first time the user downloads a model. Worker setup remains independent.
 The Chatterbox adapter uses a trailing quiet-gap heuristic to remove post-speech
 artifacts. It does not trim or fade every generated waveform, which could otherwise
 clip the final phoneme.
