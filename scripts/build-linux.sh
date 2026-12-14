@@ -18,5 +18,6 @@ if ! pkg-config --exists webkit2gtk-4.1 gtk+-3.0; then
 fi
 
 npm ci
-npm run tauri build -- --bundles "$bundle_targets"
+npm run tauri build -- --config src-tauri/tauri.linux.conf.json --bundles "$bundle_targets"
 printf '\nLinux bundles are in: %s\n' "$repo_root/src-tauri/target/release/bundle"
+
