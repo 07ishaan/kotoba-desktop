@@ -497,8 +497,9 @@ async fn download_tts_model(model_id:String,repo:String,on_progress:Channel<Mode
         let total=manifest.as_array().ok_or("Invalid model manifest returned by Hugging Face.")?.iter().filter_map(|item|item["size"].as_u64()).sum::<u64>();
         if total==0{return Err("The model manifest did not include file sizes.".into());}
         let dir=app_dir().join("models").join(&model_id);fs::create_dir_all(&dir).map_err(|e|e.to_string())?;let _=fs::remove_file(dir.join(".kotoba-installed"));
+        let _=on_progress.send(ModelDownloadProgress{model_id:model_id.clone(),downloaded_bytes:0,total_bytes:total,percent:0.0,status:"preparing_cli".into()});
         let hf_cli={let _setup_guard=state.hf_cli_install.lock().await;ensure_huggingface_cli(&app).await?};
-        let mut command=tokio::process::Command::new(hf_cli);command.args(["download",&repo,"--local-dir"]).arg(&dir).env("HF_HOME",app_dir().join("huggingface")).stdout(Stdio::null()).stderr(Stdio::null());
+        let mut command=tokio::process::Command::new(hf_cli);command.args(["download",&repo,"--local-dir"]).arg(&dir).env("HF_HOME",app_dir().join("huggingface")).env("HF_XET_HIGH_PERFORMANCE","1").stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]{command.creation_flags(0x08000000);}
         let mut child=command.spawn().map_err(|e|format!("Hugging Face CLI 'hf' not found. Install it in the managed Qwen environment or add it to PATH: {e}"))?;
         let mut last_percent=0.0f64;
@@ -506,7 +507,7 @@ async fn download_tts_model(model_id:String,repo:String,on_progress:Channel<Mode
             if flag.load(Ordering::SeqCst){let _=child.kill().await;let _=child.wait().await;return Err("Model download cancelled. Run it again to resume the partial download.".into());}
             if let Some(status)=child.try_wait().map_err(|e|format!("Could not monitor model download: {e}"))?{break status;}
             let downloaded=local_tree_bytes(&dir).min(total);let percent=(downloaded as f64*100.0/total as f64).min(99.0);
-            if percent-last_percent>=0.5{let _=on_progress.send(ModelDownloadProgress{model_id:model_id.clone(),downloaded_bytes:downloaded,total_bytes:total,percent,status:"downloading".into()});last_percent=percent;}
+            if percent>last_percent||last_percent==0.0{let _=on_progress.send(ModelDownloadProgress{model_id:model_id.clone(),downloaded_bytes:downloaded,total_bytes:total,percent,status:"downloading".into()});last_percent=percent;}
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         };
         if !status.success(){return Err(format!("Model download command failed with {status}. Retry to resume the partial download."));}
@@ -566,7 +567,16 @@ fn huggingface_cli()->Option<PathBuf>{
     std::env::var_os("PATH").and_then(|path|std::env::split_paths(&path).map(|directory|directory.join(executable)).find(|candidate|candidate.is_file()))
 }
 async fn ensure_huggingface_cli(app:&tauri::AppHandle)->Result<PathBuf,String>{
-    if let Some(cli)=huggingface_cli(){return Ok(cli);}
+    if let Some(cli)=huggingface_cli(){
+        let python_name=if cfg!(windows){"python.exe"}else{"python"};
+        if let Some(bin_dir)=cli.parent(){
+            let mut check=tokio::process::Command::new(bin_dir.join(python_name));
+            check.args(["-c","import hf_xet"]);
+            #[cfg(windows)] check.creation_flags(0x08000000);
+            if check.status().await.map(|status|status.success()).unwrap_or(false){return Ok(cli);}
+        }
+        // Repair older CLI environments that do not have the Xet transfer backend.
+    }
     let script=worker_manager_script(app)?;
     #[cfg(windows)]
     let python=ensure_python311().await?;
