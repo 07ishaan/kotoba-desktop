@@ -31,6 +31,8 @@ def nvidia_available() -> bool:
 def data_dir() -> Path:
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
     result = base / "VoiceLanguageTutor"
@@ -45,6 +47,26 @@ def environment(engine: str) -> Path:
 def executable(engine: str) -> Path:
     env = environment(engine)
     return env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def huggingface_cli(engine: str) -> Path:
+    env = environment(engine)
+    return env / ("Scripts/hf.exe" if os.name == "nt" else "bin/hf")
+
+
+def install_hf_cli() -> int:
+    env = environment("hf-cli")
+    env.parent.mkdir(parents=True, exist_ok=True)
+    venv.EnvBuilder(with_pip=True).create(env)
+    python = executable("hf-cli")
+    subprocess.run([str(python), "-m", "pip", "install", "--upgrade", "pip", "wheel"], check=True)
+    subprocess.run([str(python), "-m", "pip", "install", "huggingface_hub[cli]>=0.34,<1"], check=True)
+    cli = huggingface_cli("hf-cli")
+    if not cli.is_file():
+        raise RuntimeError(f"The Hugging Face CLI was not installed in its managed environment: {cli}")
+    subprocess.run([str(cli), "--help"], check=True, stdout=subprocess.DEVNULL)
+    print(f"Installed Hugging Face CLI at {env}")
+    return 0
 
 
 def windows_worker_processes(python_exe: Path) -> list[int]:
@@ -165,9 +187,11 @@ def run(engine: str, port: int | None) -> int:
 
 def main() -> int:
     if len(sys.argv) < 3 or sys.argv[1] not in ("install", "run"):
-        print("Usage: python workers/manage.py install <chatterbox|qwen> | run <chatterbox|qwen> [port]")
+        print("Usage: python workers/manage.py install <chatterbox|qwen|hf-cli> | run <chatterbox|qwen> [port]")
         return 2
     action, engine = sys.argv[1:3]
+    if engine == "hf-cli" and action == "install":
+        return install_hf_cli()
     if engine not in ENGINES:
         print(f"Unknown engine {engine!r}; choose chatterbox or qwen.", file=sys.stderr)
         return 2
@@ -180,3 +204,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
