@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Made first model download provision Python 3.11 if needed and install the Hugging Face CLI
+  into a separate lightweight managed environment; model downloads no longer require a
+  separate system-wide CLI or a TTS worker to be installed first. Aligned macOS worker
+  paths with the Rust app's Application Support data directory.
 - Updated the Linux and universal macOS build scripts to apply their platform-specific
   Tauri bundle configurations, keeping the shared audio-save fix and Qwen worker included
   in those builds.
