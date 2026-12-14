@@ -31,6 +31,12 @@ should be signed and notarized with Apple; the default local build is ad-hoc sig
 
 ## Linux
 
+The repository's **Build Linux and macOS installers** GitHub Actions workflow builds Linux
+RPM, DEB, and AppImage packages on Ubuntu and a universal Intel + Apple Silicon macOS DMG
+on a Mac runner. It runs on relevant pushes to `main` and can also be started manually from
+the repository's Actions tab. Download the `kotoba-linux-x86_64` and
+`kotoba-macos-universal` artifacts from a completed run; GitHub retains them for 30 days.
+
 ### Flatpak (cross-distribution desktop build)
 
 On a Linux development host with Flatpak, Flatpak Builder, and a Flathub remote:
@@ -81,3 +87,4 @@ verify startup, Groq configuration, saved and restored conversations, microphone
 permissions, worker installation/start/stop, Chatterbox and Qwen inference, WAV playback,
 model downloads, data backup, upgrade migration, and clean uninstall/reinstall behavior
 on Windows, macOS, and Linux. Keep multi-gigabyte model weights outside installer bundles.
+
