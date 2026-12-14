@@ -1,0 +1,68 @@
+name: Build Linux and macOS installers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-linux-macos.yml'
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'workers/**'
+      - 'scripts/build-linux.sh'
+      - 'scripts/build-macos.sh'
+      - 'docs/BUILD_RELEASE.md'
+      - 'package.json'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux RPM, DEB, and AppImage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Tauri and bundler dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential curl wget file libssl-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf pkg-config \
+            libwebkit2gtk-4.1-dev libxdo-dev libfuse2t64 rpm
+      - name: Build native Linux installers
+        run: bash scripts/build-linux.sh rpm,deb,appimage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kotoba-linux-x86_64
+          path: |
+            src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+          retention-days: 30
+
+  macos:
+    name: Universal macOS DMG (Intel and Apple Silicon)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build universal macOS DMG
+        run: bash scripts/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kotoba-macos-universal
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 30
+
