@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Updated the Linux and universal macOS build scripts to apply their platform-specific
+  Tauri bundle configurations, keeping the shared audio-save fix and Qwen worker included
+  in those builds.
 - Fixed WAV saving to use the generated audio Blob directly instead of re-fetching its
   temporary WebView blob URL, which could fail in the desktop webview.
 - Reduced Qwen response latency by reusing encoded Base reference-voice prompts, switching
