@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a GitHub Actions workflow to build Linux RPM/DEB/AppImage installers and a universal
+  macOS DMG for Intel and Apple Silicon, with downloadable 30-day artifacts.
 - Made first model download provision Python 3.11 if needed and install the Hugging Face CLI
   into a separate lightweight managed environment; model downloads no longer require a
   separate system-wide CLI or a TTS worker to be installed first. Aligned macOS worker
