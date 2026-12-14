@@ -23,10 +23,11 @@ fi
 
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 npm ci
-npm run tauri build -- --target universal-apple-darwin --bundles dmg
+npm run tauri build -- --config src-tauri/tauri.macos.conf.json --target universal-apple-darwin --bundles dmg
 
 printf '\nUniversal Intel + Apple Silicon DMG is in:\n'
 printf '%s\n' "$repo_root/src-tauri/target/universal-apple-darwin/release/bundle/dmg"
 if [[ -z "${APPLE_SIGNING_IDENTITY:-}" && -z "${APPLE_CERTIFICATE:-}" ]]; then
   printf '\nThis build is ad-hoc signed for testing. For public downloads, sign and notarize it with an Apple Developer ID.\n'
 fi
+
