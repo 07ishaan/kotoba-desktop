@@ -4,6 +4,10 @@
 
 - Added a GitHub Actions workflow to build Linux RPM/DEB/AppImage installers and a universal
   macOS DMG for Intel and Apple Silicon, with downloadable 30-day artifacts.
+- Fixed the macOS build script's trailing line ending so successful DMG builds also finish
+  the script and upload their artifact.
+- Fixed Unix worker process-group setup and converted the Tauri PNG icon to RGBA for
+  native Linux and macOS builds.
 - Made first model download provision Python 3.11 if needed and install the Hugging Face CLI
   into a separate lightweight managed environment; model downloads no longer require a
   separate system-wide CLI or a TTS worker to be installed first. Aligned macOS worker
@@ -137,4 +141,3 @@ no Bazzite filesystem is available in this environment. Qwen inference and cross
   microphone behavior also remain unverified.
 
 - Added five-second auto-dismiss for bottom-right notifications, JLPT-level filtering for vocabulary, grammar, and kanji JSON/.txt imports, and a responsive, grouped learning toolbar to give multi-action pages more room.
-

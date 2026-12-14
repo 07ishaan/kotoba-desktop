@@ -30,4 +30,3 @@ printf '%s\n' "$repo_root/src-tauri/target/universal-apple-darwin/release/bundle
 if [[ -z "${APPLE_SIGNING_IDENTITY:-}" && -z "${APPLE_CERTIFICATE:-}" ]]; then
   printf '\nThis build is ad-hoc signed for testing. For public downloads, sign and notarize it with an Apple Developer ID.\n'
 fi
-

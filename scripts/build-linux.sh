@@ -20,4 +20,3 @@ fi
 npm ci
 npm run tauri build -- --config src-tauri/tauri.linux.conf.json --bundles "$bundle_targets"
 printf '\nLinux bundles are in: %s\n' "$repo_root/src-tauri/target/release/bundle"
-
