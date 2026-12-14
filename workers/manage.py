@@ -60,7 +60,7 @@ def install_hf_cli() -> int:
     venv.EnvBuilder(with_pip=True).create(env)
     python = executable("hf-cli")
     subprocess.run([str(python), "-m", "pip", "install", "--upgrade", "pip", "wheel"], check=True)
-    subprocess.run([str(python), "-m", "pip", "install", "huggingface_hub[cli]>=0.34,<1"], check=True)
+    subprocess.run([str(python), "-m", "pip", "install", "huggingface_hub[cli,hf_xet]>=0.34,<1", "hf_xet>=1.7"], check=True)
     cli = huggingface_cli("hf-cli")
     if not cli.is_file():
         raise RuntimeError(f"The Hugging Face CLI was not installed in its managed environment: {cli}")
