@@ -49,6 +49,41 @@ def executable(engine: str) -> Path:
     return env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def uv_executable() -> Path | None:
+    """Find Kotoba's verified uv bootstrapper, or a user-installed uv."""
+    configured = os.environ.get("KOTOBA_UV_PATH")
+    candidates = [Path(configured)] if configured else []
+    candidates.extend((data_dir() / "runtime" / "uv" / "uv", data_dir() / "runtime" / "uv" / "uv.exe"))
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    found = shutil.which("uv")
+    return Path(found) if found else None
+
+
+def create_environment(env: Path) -> None:
+    """Seed pip with uv so standalone Python builds need not provide ensurepip."""
+    env.parent.mkdir(parents=True, exist_ok=True)
+    uv = uv_executable()
+    if uv is not None:
+        result = subprocess.run(
+            [str(uv), "venv", "--seed", "--python", sys.executable, str(env)],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            detail = (result.stderr or result.stdout).strip()
+            raise RuntimeError(f"Could not create the worker environment with uv: {detail[-1600:]}")
+        return
+
+    try:
+        venv.EnvBuilder(with_pip=True).create(env)
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(
+            "Python could not bootstrap pip with ensurepip. Install uv, then retry worker setup."
+        ) from exc
+
+
 def huggingface_cli(engine: str) -> Path:
     env = environment(engine)
     return env / ("Scripts/hf.exe" if os.name == "nt" else "bin/hf")
@@ -56,10 +91,11 @@ def huggingface_cli(engine: str) -> Path:
 
 def install_hf_cli() -> int:
     env = environment("hf-cli")
-    env.parent.mkdir(parents=True, exist_ok=True)
-    venv.EnvBuilder(with_pip=True).create(env)
+    create_environment(env)
     python = executable("hf-cli")
     subprocess.run([str(python), "-m", "pip", "install", "--upgrade", "pip", "wheel"], check=True)
+    # Xet is the transfer backend for current Hub model files. Install it explicitly
+    # so the standalone app gets parallel/chunked transfers even without a TTS worker.
     subprocess.run([str(python), "-m", "pip", "install", "huggingface_hub[cli,hf_xet]>=0.34,<1", "hf_xet>=1.7"], check=True)
     cli = huggingface_cli("hf-cli")
     if not cli.is_file():
@@ -146,9 +182,8 @@ def install(engine: str) -> int:
         print(f"{engine} requires Python 3.{required}; this interpreter is {platform.python_version()}.", file=sys.stderr)
         return 2
     env = environment(engine)
-    env.parent.mkdir(parents=True, exist_ok=True)
     stop_stale_windows_worker(engine)
-    venv.EnvBuilder(with_pip=True).create(env)
+    create_environment(env)
     python = executable(engine)
     requirements = ROOT / folder / "requirements.txt"
     subprocess.run([str(python), "-m", "pip", "install", "--upgrade", "pip", "wheel"], check=True)
