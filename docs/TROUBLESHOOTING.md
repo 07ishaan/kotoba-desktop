@@ -41,3 +41,6 @@
 - If using Wayland, test `WAYLAND_DISPLAY`; for X11 check `DISPLAY` and XWayland.
 - Check the launch terminal for dynamic library errors; a container build may depend on
   libraries not present on the host.
+
+- If setup fails at `venv` / `ensurepip`, install a Kotoba build that seeds pip with its
+  managed `uv` helper, then retry **Install worker**.
