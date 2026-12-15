@@ -19,4 +19,16 @@ fi
 
 npm ci
 npm run tauri build -- --config src-tauri/tauri.linux.conf.json --bundles "$bundle_targets"
-printf '\nLinux bundles are in: %s\n' "$repo_root/src-tauri/target/release/bundle"
+bundle_dir="$repo_root/src-tauri/target/release/bundle"
+
+# Tauri derives RPM filenames from the human-readable productName, which contains
+# spaces. Rename only the generated RPM artifact to a shell-friendly Kotoba filename.
+if [[ ",$bundle_targets," == *",rpm,"* ]]; then
+  shopt -s nullglob
+  for rpm_file in "$bundle_dir/rpm/Voice Language Tutor-"*.rpm; do
+    rpm_name="${rpm_file##*/Voice Language Tutor-}"
+    mv -- "$rpm_file" "$bundle_dir/rpm/kotoba-$rpm_name"
+  done
+fi
+
+printf '\nLinux bundles are in: %s\n' "$bundle_dir"
