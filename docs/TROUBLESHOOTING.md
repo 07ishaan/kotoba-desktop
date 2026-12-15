@@ -32,6 +32,11 @@
 
 ## Linux app does not start
 
+- If the launch log says `Failed to create GBM buffer`, `AcceleratedSurfaceDMABuf`, or
+  `Error 71` on an NVIDIA system, WebKitGTK's DMABUF renderer may be incompatible with the
+  graphics driver. The Linux app now disables this renderer automatically when it detects
+  the NVIDIA driver. On an affected system, test from a terminal with
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1 kotoba`.
 - Check WebKitGTK 4.1 and GTK runtime libraries on the host/container boundary.
 - If using Wayland, test `WAYLAND_DISPLAY`; for X11 check `DISPLAY` and XWayland.
 - Check the launch terminal for dynamic library errors; a container build may depend on
