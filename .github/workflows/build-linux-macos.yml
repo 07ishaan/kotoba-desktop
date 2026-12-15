@@ -16,12 +16,14 @@ on:
       - 'package-lock.json'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   linux:
     name: Linux RPM, DEB, and AppImage
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,16 +42,14 @@ jobs:
       - name: Prepare Linux release bundle
         run: |
           cd src-tauri/target/release/bundle
-          zip -qr "$GITHUB_WORKSPACE/kotoba-linux-x86_64.zip" rpm deb appimage
+          zip -q "$GITHUB_WORKSPACE/kotoba-linux-x86_64.zip" rpm/*.rpm deb/*.deb appimage/*.AppImage
       - name: Replace Linux bundle on the existing v0.1.0 release
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Replace existing Linux release asset'
+        if: github.event_name == 'push' && github.event.head_commit.message == 'Compact Linux release bundle'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release delete-asset v0.1.0 kotoba-linux-x86_64.zip --yes || true
-          gh release delete-asset v0.1.0 kotoba-linux-x86_64.1.zip --yes || true
-          gh release upload v0.1.0 kotoba-linux-x86_64.zip
+          gh release upload v0.1.0 kotoba-linux-x86_64.zip --clobber
       - uses: actions/upload-artifact@v4
         with:
           name: kotoba-linux-x86_64
