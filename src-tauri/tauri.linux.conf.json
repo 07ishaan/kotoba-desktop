@@ -12,8 +12,10 @@
       },
       "rpm": {
         "depends": ["webkit2gtk4.1", "gtk3"],
-        "desktopTemplate": "desktop-template.desktop"
+        "desktopTemplate": "desktop-template.desktop",
+        "release": "2"
       }
     }
   }
 }
+
