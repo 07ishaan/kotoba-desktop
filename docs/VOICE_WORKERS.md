@@ -117,3 +117,4 @@ These upstream libraries can change. Install pinned, tested versions before rele
 validate function signatures in each isolated environment. No inference run was possible
 in the current environment.
 
+On Linux and macOS, virtual environments are seeded with pip, setuptools, and wheel by Kotoba's verified `uv` helper instead of Python `ensurepip`; this supports standalone Python runtimes that do not include the `ensurepip` bootstrap.
