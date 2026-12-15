@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed Linux and macOS worker setup when standalone Python cannot bootstrap pip through `ensurepip`; virtual environments now use Kotoba's verified `uv` helper to seed pip.
 - Added the Hugging Face Xet transfer backend and high-performance mode to model downloads,
   repairing older CLI setups that lack Xet. Voice Studio distinguishes first-time transfer
   setup and updates progress whenever bytes arrive.
