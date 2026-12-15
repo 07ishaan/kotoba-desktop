@@ -41,11 +41,11 @@ models in the user's app-data directory instead of adding ML dependencies to the
 host.
 
 1. Build the RPM using the Fedora Distrobox instructions below.
-2. In Bazzite, install the generated `kotoba-*.rpm` through the system's
+2. In Bazzite, install the generated `kotoba-0.1.0-2.x86_64.rpm` through the system's
    supported local-package workflow. If using a terminal, run:
 
    ```bash
-   sudo rpm-ostree install ./kotoba-*.rpm
+   sudo rpm-ostree install ./kotoba-0.1.0-2.x86_64.rpm
    systemctl reboot
    ```
 
@@ -53,8 +53,9 @@ host.
    The RPM installs the application menu entry and icon; no terminal is needed to launch
    the app.
 
-Run the command from the extracted `rpm` folder; the generated RPM filename starts with `kotoba-` and has no spaces. RPM layering creates a new bootable deployment and needs a reboot. For RPM lifecycle
-details, see the [Bazzite software guide](https://docs.bazzite.gg/Installing_and_Managing_Software/).
+Run the command from the extracted `rpm` folder. RPM layering creates a new bootable
+deployment and needs a reboot. For RPM lifecycle details, see the
+[Bazzite software guide](https://docs.bazzite.gg/Installing_and_Managing_Software/).
 
 ## Building on Fedora or in Bazzite Distrobox
 
