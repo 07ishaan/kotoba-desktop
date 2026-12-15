@@ -16,7 +16,7 @@ on:
       - 'package-lock.json'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   linux:
@@ -37,6 +37,19 @@ jobs:
             libwebkit2gtk-4.1-dev libxdo-dev libfuse2t64 rpm
       - name: Build native Linux installers
         run: bash scripts/build-linux.sh rpm,deb,appimage
+      - name: Prepare Linux release bundle
+        run: |
+          cd src-tauri/target/release/bundle
+          zip -qr "$GITHUB_WORKSPACE/kotoba-linux-x86_64.zip" rpm deb appimage
+      - name: Replace Linux bundle on the existing v0.1.0 release
+        if: github.event_name == 'push' && github.event.head_commit.message == 'Replace existing Linux release asset'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete-asset v0.1.0 kotoba-linux-x86_64.zip --yes || true
+          gh release delete-asset v0.1.0 kotoba-linux-x86_64.1.zip --yes || true
+          gh release upload v0.1.0 kotoba-linux-x86_64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: kotoba-linux-x86_64
