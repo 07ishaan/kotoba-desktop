@@ -45,7 +45,7 @@ host.
    supported local-package workflow. If using a terminal, run:
 
    ```bash
-   sudo rpm-ostree install ./voice-language-tutor-0.1.0-1.x86_64.rpm
+   sudo rpm-ostree install ./voice-language-tutor-0.1.0-2.x86_64.rpm
    systemctl reboot
    ```
 
