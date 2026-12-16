@@ -45,7 +45,7 @@ jobs:
           cd src-tauri/target/release/bundle
           zip -q "$GITHUB_WORKSPACE/kotoba-linux-x86_64.zip" rpm/*.rpm deb/*.deb appimage/*.AppImage
       - name: Replace Linux bundle on the existing v0.1.0 release
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Compact Linux release bundle'
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -80,7 +80,7 @@ jobs:
           cd src-tauri/target/universal-apple-darwin/release/bundle/dmg
           zip -q "$GITHUB_WORKSPACE/kotoba-macos-universal.zip" *.dmg
       - name: Replace macOS bundle on the existing v0.1.0 release
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Compact Linux release bundle'
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -110,7 +110,7 @@ jobs:
           npm ci
           npm run tauri build
       - name: Replace Windows installer on the existing v0.1.0 release
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Compact Linux release bundle'
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
