@@ -114,8 +114,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: Copy-Item 'src-tauri/target/release/bundle/nsis/Voice Language Tutor_0.1.0_x64-setup.exe' 'src-tauri/target/release/bundle/nsis/Voice.Language.Tutor_0.1.0_x64-setup.exe'
-gh release upload v0.1.0 src-tauri/target/release/bundle/nsis/Voice.Language.Tutor_0.1.0_x64-setup.exe --clobber
+        run: |
+          Copy-Item 'src-tauri/target/release/bundle/nsis/Voice Language Tutor_0.1.0_x64-setup.exe' 'src-tauri/target/release/bundle/nsis/Voice.Language.Tutor_0.1.0_x64-setup.exe'
+          gh release upload v0.1.0 src-tauri/target/release/bundle/nsis/Voice.Language.Tutor_0.1.0_x64-setup.exe --clobber
       - uses: actions/upload-artifact@v4
         with:
           name: kotoba-windows-x64
