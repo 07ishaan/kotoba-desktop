@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Grant microphone permission requests to Kotoba's Tauri WebView while leaving camera
+  requests ungranted, fixing WebKitGTK's Linux default-deny behavior.
+- Prefer concurrent `uv pip` downloads for worker dependencies when the managed helper is
+  available; retain `pip` as a fallback.
+
 - Fixed Linux and macOS worker setup when standalone Python cannot bootstrap pip through `ensurepip`; virtual environments now use Kotoba's verified `uv` helper to seed pip.
 - Added the Hugging Face Xet transfer backend and high-performance mode to model downloads,
   repairing older CLI setups that lack Xet. Voice Studio distinguishes first-time transfer

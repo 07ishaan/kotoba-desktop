@@ -1285,6 +1285,12 @@ pub fn run(){
     initialize_database(&db).expect("initialize app database");
     let state=AppState{db:Mutex::new(db),settings_path:dir.join("settings.json"),download_cancellations:Mutex::new(HashMap::new()),hf_cli_install:tokio::sync::Mutex::new(())};
     let app=tauri::Builder::default().plugin(tauri_plugin_dialog::init()).manage(state).manage(WorkerState::default())
+        .on_permission_request(|_,kind|match kind{
+            // WebKitGTK defaults media requests to denied. Grant only microphone access;
+            // Kotoba never requests camera access.
+            tauri::webview::PermissionKind::Microphone=>tauri::webview::PermissionResponse::Allow,
+            _=>tauri::webview::PermissionResponse::Default,
+        })
         .on_window_event(|window,event|{
             if matches!(event,tauri::WindowEvent::CloseRequested{..}){
                 let workers=window.state::<WorkerState>();

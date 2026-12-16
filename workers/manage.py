@@ -84,6 +84,16 @@ def create_environment(env: Path) -> None:
         ) from exc
 
 
+def install_packages(python: Path, *args: str) -> None:
+    """Prefer uv's concurrent wheel downloads; keep pip as a portable fallback."""
+    uv = uv_executable()
+    if uv is not None:
+        command = [str(uv), "pip", "install", "--python", str(python), *args]
+    else:
+        command = [str(python), "-m", "pip", "install", *args]
+    subprocess.run(command, check=True)
+
+
 def huggingface_cli(engine: str) -> Path:
     env = environment(engine)
     return env / ("Scripts/hf.exe" if os.name == "nt" else "bin/hf")
@@ -93,10 +103,10 @@ def install_hf_cli() -> int:
     env = environment("hf-cli")
     create_environment(env)
     python = executable("hf-cli")
-    subprocess.run([str(python), "-m", "pip", "install", "--upgrade", "pip", "wheel"], check=True)
+    install_packages(python, "--upgrade", "pip", "wheel")
     # Xet is the transfer backend for current Hub model files. Install it explicitly
     # so the standalone app gets parallel/chunked transfers even without a TTS worker.
-    subprocess.run([str(python), "-m", "pip", "install", "huggingface_hub[cli,hf_xet]>=0.34,<1", "hf_xet>=1.7"], check=True)
+    install_packages(python, "huggingface_hub[cli,hf_xet]>=0.34,<1", "hf_xet>=1.7")
     cli = huggingface_cli("hf-cli")
     if not cli.is_file():
         raise RuntimeError(f"The Hugging Face CLI was not installed in its managed environment: {cli}")
@@ -189,20 +199,20 @@ def install(engine: str) -> int:
     subprocess.run([str(python), "-m", "pip", "install", "--upgrade", "pip", "wheel"], check=True)
     if engine == "chatterbox":
         # Perth still imports pkg_resources, which setuptools removed in 81.
-        subprocess.run([str(python), "-m", "pip", "install", "setuptools<81"], check=True)
+        install_packages(python, "setuptools<81")
         # Chatterbox requires NumPy < 2 on Python 3.11.
-        subprocess.run([str(python), "-m", "pip", "install", "numpy>=1.24,<2.0"], check=True)
-    subprocess.run([str(python), "-m", "pip", "install", "-r", str(requirements)], check=True)
+        install_packages(python, "numpy>=1.24,<2.0")
+    install_packages(python, "-r", str(requirements))
     if engine in ("chatterbox", "qwen") and nvidia_available():
         print(f"NVIDIA GPU detected; installing CUDA-enabled PyTorch 2.6.0 (CUDA 12.4 wheels) for {engine}…")
         cuda_packages = ["torch==2.6.0", "torchaudio==2.6.0"]
         if engine == "chatterbox":
             cuda_packages.append("torchvision==0.21.0")
-        subprocess.run([
-            str(python), "-m", "pip", "install", "--force-reinstall",
-            *cuda_packages, "--index-url", TORCH_CUDA_INDEX,
+        install_packages(
+            python, "--force-reinstall", *cuda_packages,
+            "--index-url", TORCH_CUDA_INDEX,
             "--extra-index-url", "https://pypi.org/simple",
-        ], check=True)
+        )
     print(f"Installed {engine} worker environment at {env}")
     return 0
 

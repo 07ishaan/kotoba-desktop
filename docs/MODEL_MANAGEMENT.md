@@ -8,7 +8,12 @@ The Xet backend provides chunked transfers, with high-performance mode enabled w
 models download. Voice Studio identifies first-time setup separately. No separate global
 CLI installation or TTS worker installation is required before downloading a model.
 Model files are stored below the app's local data directory under `models/<model-id>`;
-worker and CLI environments use the same base directory.
+worker and CLI environments use the same base directory. Worker dependency installation
+uses Kotoba's app-managed `uv` helper when available, which downloads independent wheels
+concurrently; it falls back to `pip` otherwise. Hugging Face model transfers use
+`hf_xet` high-performance mode. Actual throughput depends on network routing, the package
+or model host, and disk speed. Compare Hugging Face CDN speed at
+[fast.hf.co](https://fast.hf.co/).
 
 Before downloading, review the model card and license. Model weights are not included in
 the desktop installer. Do not run scripts from downloaded repositories. Downloads support

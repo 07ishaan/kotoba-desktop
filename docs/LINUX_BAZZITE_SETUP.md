@@ -112,9 +112,12 @@ worker environments are not included in the RPM or AppImage.
 
 Tauri uses WebKitGTK on Linux. KDE Wayland and X11 use the same app build. Microphone
 recording relies on WebKitGTK `getUserMedia`, PipeWire/PulseAudio, and desktop portal
-permissions. Allow microphone access when prompted and check KDE's portal/device
-permissions if the prompt is denied. This still needs manual verification on Bazzite in
-both Wayland and X11 sessions.
+permissions. Kotoba explicitly grants microphone requests to its app WebView; it does
+not grant camera access. The OS and desktop session still control hardware access. In
+KDE, check **System Settings → Privacy & Security → Permissions** and **System Settings
+→ Sound** for microphone permission and input-device selection. Ensure PipeWire and
+WirePlumber are running, then fully quit and reopen Kotoba after changing permissions.
+This still needs manual verification on Bazzite in both Wayland and X11 sessions.
 
 The RPM uses the desktop launcher with `Terminal=false`. If testing an AppImage, mark the
 downloaded file executable in its file Properties before launching; KDE's Gear Lever can

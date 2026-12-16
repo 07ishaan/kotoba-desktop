@@ -12,9 +12,14 @@
 
 - Check OS privacy settings and select a working input device.
 - Close other apps holding the microphone and restart Kotoba.
-- On Linux, check KDE permissions, PipeWire/PulseAudio, and WebKitGTK portal behavior.
-- The app currently reports the browser error; per-platform recovery instructions and
-  recording cancellation are still incomplete.
+- Kotoba's Tauri permission handler grants microphone requests from its app WebView and
+  leaves camera requests ungranted. WebKitGTK still needs a working PipeWire or
+  PulseAudio input device and any system-level desktop permission.
+- On KDE/Bazzite, check **System Settings → Privacy & Security → Permissions** and the
+  audio input device in **System Settings → Sound**. Ensure PipeWire and WirePlumber are
+  running, then fully quit and reopen Kotoba after changing permissions.
+- If access remains denied, check KDE's portal service and Kotoba's launch logs. Kotoba
+  cannot grant a permission denied by the OS or desktop session.
 
 ## TTS worker cannot be reached
 

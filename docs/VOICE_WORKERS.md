@@ -86,6 +86,10 @@ under the app's user data directory. It never installs Python packages into the 
 host. The current bootstrap supports x86_64 and aarch64; other Linux architectures need a
 system Python 3.11 installation.
 
+When available, worker dependency installation uses Kotoba's app-managed `uv pip` for
+concurrent wheel downloads, with `pip` as a fallback. Network throughput still depends on
+the package index, network route, and disk speed.
+
 Python, worker environments, and model weights are separate downloads. The desktop
 installer does not bundle multi-gigabyte voice weights; select a model in Voice Studio to
 download it. No Groq API key is installed by the launcher; users enter their own key in
