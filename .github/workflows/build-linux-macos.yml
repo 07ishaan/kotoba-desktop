@@ -1,4 +1,5 @@
-name: Build Windows, Linux, and macOS installers`n# Refresh all release packages from the sanitized main branch
+name: Build Windows, Linux, and macOS installers
+# Refresh all release packages from the sanitized main branch
 
 on:
   workflow_dispatch:
