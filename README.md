@@ -80,10 +80,6 @@ Python worker environments or multi-gigabyte TTS model weights. On first launch,
 **Voice Studio** to install a worker and download a voice model. **Qwen3-TTS 1.7B Base** is
 the default and recommended model; **Chatterbox Multilingual** is an alternative.
 
-> **Release status:** The repository currently has no published binary release assets. These
-> are the install steps for when packages are attached to a release. To run Kotoba now, build
-> it from source using the platform guides linked below.
-
 ### Windows 10/11
 
 1. From the latest release, download the Windows **NSIS `.exe` installer**.
