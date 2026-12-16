@@ -63,6 +63,8 @@ jobs:
   macos:
     name: Universal macOS DMG (Intel and Apple Silicon)
     runs-on: macos-15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,6 +74,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build universal macOS DMG
         run: bash scripts/build-macos.sh
+      - name: Prepare macOS release bundle
+        run: |
+          cd src-tauri/target/universal-apple-darwin/release/bundle/dmg
+          zip -q "$GITHUB_WORKSPACE/kotoba-macos-universal.zip" *.dmg
+      - name: Replace macOS bundle on the existing v0.1.0 release
+        if: github.event_name == 'push' && github.event.head_commit.message == 'Compact Linux release bundle'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload v0.1.0 kotoba-macos-universal.zip --clobber
       - uses: actions/upload-artifact@v4
         with:
           name: kotoba-macos-universal
@@ -79,3 +91,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+
+  windows:
+    name: Windows NSIS installer
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Windows installer
+        run: |
+          npm ci
+          npm run tauri build
+      - name: Replace Windows installer on the existing v0.1.0 release
+        if: github.event_name == 'push' && github.event.head_commit.message == 'Compact Linux release bundle'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload v0.1.0 src-tauri/target/release/bundle/nsis/Voice.Language.Tutor_0.1.0_x64-setup.exe --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kotoba-windows-x64
+          path: src-tauri/target/release/bundle/nsis/Voice.Language.Tutor_0.1.0_x64-setup.exe
+          if-no-files-found: error
+          retention-days: 30
