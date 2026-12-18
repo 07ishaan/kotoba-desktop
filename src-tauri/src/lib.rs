@@ -575,7 +575,8 @@ async fn ensure_huggingface_cli(app:&tauri::AppHandle)->Result<PathBuf,String>{
             #[cfg(windows)] check.creation_flags(0x08000000);
             if check.status().await.map(|status|status.success()).unwrap_or(false){return Ok(cli);}
         }
-        // Repair older CLI environments that do not have the Xet transfer backend.
+        // Older installs may have `hf` but lack the Xet transfer backend. Repair the
+        // dedicated environment once instead of silently falling back to slow transfers.
     }
     let script=worker_manager_script(app)?;
     #[cfg(windows)]
@@ -753,6 +754,14 @@ fn worker_directory(app:&tauri::AppHandle,engine:&str)->Result<PathBuf,String>{
     if let Ok(current)=std::env::current_dir(){candidates.push(current.join("workers").join(engine));}
     candidates.into_iter().find(|p|p.join("app.py").is_file()).ok_or_else(||format!("Bundled {engine} worker files were not found."))
 }
+fn worker_log_tail(path:&std::path::Path)->String{
+    use std::io::{Read,Seek,SeekFrom};
+    let Ok(mut file)=fs::File::open(path) else{return String::new();};
+    let Ok(size)=file.metadata().map(|m|m.len()) else{return String::new();};
+    if file.seek(SeekFrom::Start(size.saturating_sub(2000))).is_err(){return String::new();}
+    let mut bytes=Vec::new();let _=file.read_to_end(&mut bytes);
+    String::from_utf8_lossy(&bytes).trim().to_string()
+}
 #[tauri::command]
 async fn start_worker(engine:String,app:tauri::AppHandle,state:tauri::State<'_,WorkerState>)->Result<String,String>{
     let (worker,port)=worker_details(&engine)?;
@@ -788,12 +797,22 @@ async fn start_worker(engine:String,app:tauri::AppHandle,state:tauri::State<'_,W
     }
     let client=Client::builder().timeout(std::time::Duration::from_secs(2)).build().map_err(|e|format!("Could not configure worker health check: {e}"))?;
     let health_url=format!("http://127.0.0.1:{port}/health");
-    for _ in 0..30{
+    // Importing torch can take considerably longer than nine seconds, especially
+    // on first launch on Linux. Do not kill a worker while it is still starting.
+    let deadline=tokio::time::Instant::now()+std::time::Duration::from_secs(120);
+    while tokio::time::Instant::now()<deadline{
         if let Ok(response)=client.get(&health_url).send().await{if response.status().is_success(){return Ok(format!("{worker} worker is ready on port {port}."));}}
+        let exited={
+            let mut children=state.children.lock().map_err(|e|e.to_string())?;
+            let status=match children.get_mut(worker){Some(child)=>child.try_wait().map_err(|e|e.to_string())?,None=>return Err(format!("{worker} worker was stopped during startup."))};
+            if status.is_some(){children.remove(worker);}
+            status
+        };
+        if let Some(status)=exited{return Err(format!("{worker} worker exited ({status}). Log: {}\n{}",log_path.display(),worker_log_tail(&log_path)));}
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     }
-    if let Ok(mut children)=state.children.lock(){if let Some(mut child)=children.remove(worker){let _=child.kill();let _=child.wait();}}
-    Err(format!("{worker} worker did not become healthy on port {port}. See {}.",root.join("logs").join(format!("{worker}-worker.log")).display()))
+    if let Ok(mut children)=state.children.lock(){if let Some(mut child)=children.remove(worker){terminate_process_tree(&mut child);}}
+    Err(format!("{worker} worker did not become healthy within 120 seconds on port {port}. Log: {}\n{}",log_path.display(),worker_log_tail(&log_path)))
 }
 #[tauri::command]
 async fn stop_worker(engine:String,state:tauri::State<'_,WorkerState>)->Result<String,String>{
@@ -1286,8 +1305,9 @@ pub fn run(){
     let state=AppState{db:Mutex::new(db),settings_path:dir.join("settings.json"),download_cancellations:Mutex::new(HashMap::new()),hf_cli_install:tokio::sync::Mutex::new(())};
     let app=tauri::Builder::default().plugin(tauri_plugin_dialog::init()).manage(state).manage(WorkerState::default())
         .on_permission_request(|_,kind|match kind{
-            // WebKitGTK defaults media requests to denied. Grant only microphone access;
-            // Kotoba never requests camera access.
+            // WebKitGTK's default is to deny media requests. Kotoba only asks for
+            // microphone access when the user starts recording; camera requests
+            // and other permissions retain their normal default behavior.
             tauri::webview::PermissionKind::Microphone=>tauri::webview::PermissionResponse::Allow,
             _=>tauri::webview::PermissionResponse::Default,
         })
@@ -1305,4 +1325,3 @@ pub fn run(){
         }
     });
 }
-
