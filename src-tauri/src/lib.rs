@@ -414,6 +414,11 @@ async fn transcribe(audio_base64:String,mime_type:String,language_code:String,ap
 struct TtsRequest{text:String,language_code:String,engine:String,worker_url:String,reference_audio_id:Option<String>,reference_audio_text:Option<String>,voice_description:Option<String>,voice_speaker:Option<String>}
 #[tauri::command]
 async fn synthesize(request:TtsRequest)->Result<String,String>{
+    if request.text.trim().is_empty(){return Err("There is no text to synthesize.".into());}
+    if matches!(request.engine.as_str(),"qwen3-tts-1.7b-base"|"chatterbox-multilingual"){
+        if request.reference_audio_id.as_deref().map(str::trim).unwrap_or("").is_empty(){return Err("Voice cloning requires reference audio. Add it in Character Studio.".into());}
+        if request.reference_audio_text.as_deref().map(str::trim).unwrap_or("").is_empty(){return Err("Voice cloning requires the exact reference audio transcript. Save it in Character Studio.".into());}
+    }
     let client=Client::new();
     let mut base=request.worker_url.trim_end_matches('/').to_string();
     if request.engine.starts_with("qwen3-tts-") && base.ends_with(":17494") {
@@ -442,7 +447,7 @@ async fn synthesize(request:TtsRequest)->Result<String,String>{
             body["reference_text"]=json!(reference_text.trim());
         }
     }
-    let r=client.post(url).json(&body).timeout(std::time::Duration::from_secs(240)).send().await.map_err(|e|format!("Cannot reach local TTS worker. See workers/README.md. {e}"))?;
+    let r=client.post(url).json(&body).timeout(std::time::Duration::from_secs(900)).send().await.map_err(|e|format!("TTS worker request failed. Check the worker status and log in Voice Studio. {e}"))?;
     let status=r.status();if !status.is_success(){return Err(format!("TTS worker returned {status}: {}",r.text().await.unwrap_or_default()));}
     let bytes=r.bytes().await.map_err(|e|e.to_string())?;
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))

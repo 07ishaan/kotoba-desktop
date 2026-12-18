@@ -33,6 +33,7 @@ class SynthesisRequest(BaseModel):
     language: str = "ja"
     engine: str = MODEL_ID
     reference_audio: str | None = None
+    reference_text: str | None = None
 
 
 def trim_quiet_glitch_tail(audio: np.ndarray, sample_rate: int) -> np.ndarray:
@@ -155,6 +156,8 @@ def shutdown():
 def synthesize(request: SynthesisRequest):
     if request.engine != MODEL_ID:
         raise HTTPException(400, "This worker only serves chatterbox-multilingual.")
+    if not request.reference_audio or not request.reference_audio.strip() or not request.reference_text or not request.reference_text.strip():
+        raise HTTPException(400, "Voice cloning requires reference audio and its exact transcript.")
     try:
         with lock:
             active = load_model()

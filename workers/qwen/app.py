@@ -13,6 +13,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 import soundfile as sf
+import numpy as np
 import torch
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
@@ -146,6 +147,13 @@ def checked_method(active, name: str, required: tuple[str, ...]):
 @app.post("/synthesize")
 def synthesize(request: SynthesisRequest):
     try:
+        if not request.text.strip():
+            raise HTTPException(400, "There is no text to synthesize.")
+        if MODEL_TYPES.get(request.engine) == "base":
+            if not request.reference_audio or not request.reference_audio.strip():
+                raise HTTPException(400, "Qwen Base requires reference audio and its exact transcript.")
+            if not request.reference_text or not request.reference_text.strip():
+                raise HTTPException(400, "Qwen Base requires the exact transcript of the reference audio.")
         with lock:
             active, kind = load_model(request.engine)
             # Identical seed/settings make decoding repeatable without forcing slow
@@ -171,7 +179,7 @@ def synthesize(request: SynthesisRequest):
                 if not ref.is_file():
                     raise HTTPException(400, "Reference audio file does not exist.")
                 generate = checked_method(active, "generate_voice_clone", ("text", "language", "ref_audio", "ref_text", "x_vector_only_mode"))
-                reference_text = request.reference_text.strip() if request.reference_text and request.reference_text.strip() else None
+                reference_text = request.reference_text.strip()
                 stat = ref.stat()
                 cache_key = (request.engine, str(ref), stat.st_mtime_ns, stat.st_size, reference_text)
                 prompt = voice_prompt_cache.get(cache_key)
@@ -180,7 +188,7 @@ def synthesize(request: SynthesisRequest):
                 if prompt is None and hasattr(active, "create_voice_clone_prompt") and "voice_clone_prompt" in inspect.signature(generate).parameters:
                     create_prompt = checked_method(active, "create_voice_clone_prompt", ("ref_audio", "ref_text", "x_vector_only_mode"))
                     prompt = create_prompt(ref_audio=str(ref), ref_text=reference_text,
-                                           x_vector_only_mode=reference_text is None)
+                                           x_vector_only_mode=False)
                     voice_prompt_cache[cache_key] = prompt
                     voice_prompt_cache.move_to_end(cache_key)
                     while len(voice_prompt_cache) > VOICE_PROMPT_CACHE_SIZE:
@@ -193,8 +201,26 @@ def synthesize(request: SynthesisRequest):
                     # Older qwen-tts versions don't expose prebuilt prompt support.
                     wavs, sample_rate = generate(
                         text=request.text, language=language, ref_audio=str(ref),
-                        ref_text=reference_text, x_vector_only_mode=reference_text is None,
+                        ref_text=reference_text, x_vector_only_mode=False,
                         non_streaming_mode=True, **BASE_GENERATION_SETTINGS)
+                # An empty or silent decode cannot be played. Retry once with
+                # restrained sampling while keeping the same reference prompt.
+                waveform = np.asarray(wavs[0]) if len(wavs) else np.array([])
+                if not waveform.size or not np.isfinite(waveform).all() or np.max(np.abs(waveform)) < 0.0001:
+                    retry_settings = {"do_sample": True, "subtalker_dosample": True,
+                                      "temperature": 0.65, "subtalker_temperature": 0.65,
+                                      "top_k": 20, "subtalker_top_k": 20,
+                                      "repetition_penalty": 1.05}
+                    if prompt is not None:
+                        wavs, sample_rate = generate(text=request.text, language=language,
+                            voice_clone_prompt=prompt, non_streaming_mode=True, **retry_settings)
+                    else:
+                        wavs, sample_rate = generate(text=request.text, language=language,
+                            ref_audio=str(ref), ref_text=reference_text, x_vector_only_mode=False,
+                            non_streaming_mode=True, **retry_settings)
+                    waveform = np.asarray(wavs[0]) if len(wavs) else np.array([])
+                    if not waveform.size or not np.isfinite(waveform).all() or np.max(np.abs(waveform)) < 0.0001:
+                        raise RuntimeError("Qwen Base returned empty or silent audio after retry.")
             buf = io.BytesIO()
             sf.write(buf, wavs[0], int(sample_rate), format="WAV", subtype="PCM_16")
             return Response(buf.getvalue(), media_type="audio/wav")
