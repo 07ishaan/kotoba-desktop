@@ -107,6 +107,7 @@ export default function App(){
  const recorder=useRef<MediaRecorder|null>(null); const chunks=useRef<Blob[]>([]);
  const cancelRecordingRef=useRef(false);const recordingTimer=useRef<ReturnType<typeof setInterval>|null>(null);
  const audioRef=useRef<HTMLAudioElement|null>(null);const audioCache=useRef(new Map<string,string>());const audioBlobCache=useRef(new Map<string,Blob>());const activeAudioBlob=useRef<Blob|null>(null);
+ const playbackElement=useRef<HTMLAudioElement|null>(null);
  const lastStudyInteraction=useRef(Date.now());
  const recordingStartedAt=useRef<number|null>(null);const audioSegmentStartedAt=useRef<number|null>(null);
  const [activeAudioId,setActiveAudioId]=useState('');const [audioLoadingId,setAudioLoadingId]=useState('');
@@ -282,7 +283,22 @@ export default function App(){
   catch(e){setNotice(`Could not remove reference audio: ${e}`);}
  }
  async function selectModel(id:string){setSelectedModel(id);try{const saved={...character,id:character.id||uid()};const updated=characters.some(item=>item.id===saved.id)?characters.map(item=>item.id===saved.id?saved:item):[...characters,saved];await invoke('save_settings',{settings:{api_key:apiKey,ai_model:aiModel,tts_url:ttsUrl,selected_model:id,character:saved,characters:updated,active_character_id:saved.id,auto_play:autoPlay,auto_send:autoSend,playback_speed:playbackSpeed,conversation_mode:conversationMode,correction_intensity:correctionIntensity}});setCharacters(updated);setCharacter(saved);setActiveCharacterId(saved.id);}catch(e){setNotice(`Could not save selected voice: ${e}`);}}
+ function preparePlayback(){
+  if(playbackElement.current)return;
+  const wav=new Uint8Array(44+3200);const view=new DataView(wav.buffer);
+  const label=(offset:number,value:string)=>{for(let i=0;i<value.length;i++)wav[offset+i]=value.charCodeAt(i);};
+  label(0,'RIFF');view.setUint32(4,wav.length-8,true);label(8,'WAVE');label(12,'fmt ');
+  view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);
+  view.setUint32(24,16000,true);view.setUint32(28,32000,true);view.setUint16(32,2,true);view.setUint16(34,16,true);
+  label(36,'data');view.setUint32(40,3200,true);
+  const element=new Audio();const silent=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));
+  element.src=silent;playbackElement.current=element;
+  // Start playback during the user's gesture so WebKitGTK can reuse this element
+  // after the asynchronous tutor and speech requests finish.
+  void element.play().then(()=>{if(element.src===silent)element.pause();}).catch(()=>{}).finally(()=>URL.revokeObjectURL(silent));
+ }
  async function send(text=draft){
+  if(autoPlay)preparePlayback();
   const content=text.trim(); if(!content||busy)return;
   const next=[...messages,{id:uid(),role:'user' as const,content}],assistantId=uid(); setMessages(next);setDraft('');setBusy(true);
   try{
@@ -304,6 +320,7 @@ export default function App(){
   }catch(e){setNotice(`Could not correct message: ${e}`);}finally{setCorrectingId('');}
  }
  async function play(m:Msg,regenerate=false){
+  if(!playbackElement.current)preparePlayback();
   const supportsReference=selectedModel==='chatterbox-multilingual'||selectedModel==='qwen3-tts-1.7b-base';
   const referenceKey=supportsReference?`${character.reference_audio_id||'default'}:${character.reference_audio_text||''}`:'';
   const key=`${m.id}:${lang}:${selectedModel}:${ttsUrl}:${referenceKey}`;const current=audioRef.current;
@@ -323,13 +340,13 @@ export default function App(){
     while(audioCache.current.size>3){const candidate=[...audioCache.current.entries()].find(([,url])=>url!==source);if(!candidate)break;audioCache.current.delete(candidate[0]);audioBlobCache.current.delete(candidate[1]);URL.revokeObjectURL(candidate[1]);}
    }
    activeAudioBlob.current=audioBlobCache.current.get(source)??null;
-   const audio=new Audio(source);audio.volume=audioVolume;audio.playbackRate=generatedAudioSpeed*(selectedModel==='chatterbox-multilingual'?playbackSpeed:1);audio.preservesPitch=true;audioRef.current=audio;setActiveAudioId(m.id);setAudioDuration(0);
+   const audio=playbackElement.current!;audio.src=source;audio.volume=audioVolume;audio.playbackRate=generatedAudioSpeed*(selectedModel==='chatterbox-multilingual'?playbackSpeed:1);audio.preservesPitch=true;audioRef.current=audio;setActiveAudioId(m.id);setAudioDuration(0);
    audio.onloadedmetadata=()=>setAudioDuration(Number.isFinite(audio.duration)?audio.duration:0);
    audio.ontimeupdate=()=>setAudioCurrent(audio.currentTime);
    audio.onplay=()=>{audioSegmentStartedAt.current=Date.now();setAudioPlaying(true);};audio.onpause=()=>{flushAudioListeningSegment();setAudioPlaying(false);};
    audio.onended=()=>{flushAudioListeningSegment();audio.currentTime=0;setAudioCurrent(0);setAudioPlaying(false);};
    audio.onerror=()=>{flushAudioListeningSegment();setAudioPlaying(false);setNotice('Audio playback failed. Generate the voice again.');};
-   await audio.play();
+   try{await audio.play();}catch(e){setAudioPlaying(false);setNotice(`Voice generated. Press Play voice to listen. ${String(e)}`);}
   }catch(e){setAudioPlaying(false);setNotice(`TTS: ${e}`);}finally{setAudioLoadingId('');}
  }
  function stopAudio(){const audio=audioRef.current;if(audio){audio.pause();audio.currentTime=0;}setAudioCurrent(0);setAudioPlaying(false);}
@@ -348,6 +365,7 @@ export default function App(){
  function changeAudioVolume(value:number){const volume=Math.min(1,Math.max(0,value));setAudioVolume(volume);if(audioRef.current)audioRef.current.volume=volume;}
  function formatAudioTime(value:number){if(!Number.isFinite(value)||value<0)return '0:00';return `${Math.floor(value/60)}:${String(Math.floor(value%60)).padStart(2,'0')}`;}
  async function startMic(){
+  if(autoPlay)preparePlayback();
   let activeStream:MediaStream|undefined;
   try{
    if(recording){recorder.current?.stop();setRecording(false);return;}
@@ -432,4 +450,3 @@ export default function App(){
   </main>
  </div>
 }
-
