@@ -94,6 +94,8 @@ jobs:
 
 
   windows:
+    # Keep the locally built Windows installer for this release refresh.
+    if: github.event.head_commit.message != 'Build Linux and macOS release bundles'
     name: Windows NSIS installer
     runs-on: windows-latest
     permissions:
