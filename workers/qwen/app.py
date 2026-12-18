@@ -44,6 +44,13 @@ GENERATION_SETTINGS = {
     "subtalker_dosample": True,
     "repetition_penalty": 1.05,
 }
+# Base cloning should prioritize speaker consistency across separate replies.
+# Qwen exposes sampling controls for both the main talker and its sub-talker.
+BASE_GENERATION_SETTINGS = {
+    "do_sample": False,
+    "subtalker_dosample": False,
+    "repetition_penalty": 1.05,
+}
 VOICE_PROMPT_CACHE_SIZE = 3
 
 
@@ -168,6 +175,8 @@ def synthesize(request: SynthesisRequest):
                 stat = ref.stat()
                 cache_key = (request.engine, str(ref), stat.st_mtime_ns, stat.st_size, reference_text)
                 prompt = voice_prompt_cache.get(cache_key)
+                if prompt is not None:
+                    voice_prompt_cache.move_to_end(cache_key)
                 if prompt is None and hasattr(active, "create_voice_clone_prompt") and "voice_clone_prompt" in inspect.signature(generate).parameters:
                     create_prompt = checked_method(active, "create_voice_clone_prompt", ("ref_audio", "ref_text", "x_vector_only_mode"))
                     prompt = create_prompt(ref_audio=str(ref), ref_text=reference_text,
@@ -179,13 +188,13 @@ def synthesize(request: SynthesisRequest):
                 if prompt is not None:
                     wavs, sample_rate = generate(
                         text=request.text, language=language, voice_clone_prompt=prompt,
-                        non_streaming_mode=True, **GENERATION_SETTINGS)
+                        non_streaming_mode=True, **BASE_GENERATION_SETTINGS)
                 else:
                     # Older qwen-tts versions don't expose prebuilt prompt support.
                     wavs, sample_rate = generate(
                         text=request.text, language=language, ref_audio=str(ref),
                         ref_text=reference_text, x_vector_only_mode=reference_text is None,
-                        non_streaming_mode=True, **GENERATION_SETTINGS)
+                        non_streaming_mode=True, **BASE_GENERATION_SETTINGS)
             buf = io.BytesIO()
             sf.write(buf, wavs[0], int(sample_rate), format="WAV", subtype="PCM_16")
             return Response(buf.getvalue(), media_type="audio/wav")
@@ -218,4 +227,3 @@ def unload():
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
     return {"ok": True, "model_loaded": False}
-
