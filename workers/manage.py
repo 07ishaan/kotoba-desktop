@@ -62,8 +62,25 @@ def uv_executable() -> Path | None:
 
 
 def create_environment(env: Path) -> None:
-    """Seed pip with uv so standalone Python builds need not provide ensurepip."""
+    """Reuse a usable environment after an interrupted package installation."""
     env.parent.mkdir(parents=True, exist_ok=True)
+    python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if python.is_file():
+        try:
+            check = subprocess.run([str(python), "-c", "import sys; assert sys.prefix != sys.base_prefix"],
+                                   capture_output=True, timeout=20)
+            if check.returncode == 0:
+                print(f"Reusing worker environment at {env}", flush=True)
+                if uv_executable() is None:
+                    subprocess.run([str(python), "-m", "ensurepip", "--upgrade"], check=True)
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if env.exists():
+        # Keep an incomplete environment rather than deleting user files.
+        backup = env.with_name(f"{env.name}-incomplete-{time.time_ns()}")
+        env.rename(backup)
+        print(f"Preserved incomplete environment at {backup}", flush=True)
     uv = uv_executable()
     if uv is not None:
         result = subprocess.run(
@@ -87,11 +104,16 @@ def create_environment(env: Path) -> None:
 def install_packages(python: Path, *args: str) -> None:
     """Prefer uv's concurrent wheel downloads; keep pip as a portable fallback."""
     uv = uv_executable()
+    env = os.environ.copy()
     if uv is not None:
         command = [str(uv), "pip", "install", "--python", str(python), *args]
+        # Keep uv's persistent shared cache and respect explicit user tuning.
+        # Downloads run concurrently across packages, not in segments of one wheel.
+        env.setdefault("UV_CONCURRENT_DOWNLOADS", "80")
+        env.setdefault("UV_CONCURRENT_INSTALLS", str(min(16, max(4, os.cpu_count() or 4))))
     else:
         command = [str(python), "-m", "pip", "install", *args]
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, env=env)
 
 
 def huggingface_cli(engine: str) -> Path:
@@ -194,25 +216,37 @@ def install(engine: str) -> int:
     env = environment(engine)
     stop_stale_windows_worker(engine)
     create_environment(env)
+    marker = env / ".kotoba-install-complete"
+    marker.unlink(missing_ok=True)
     python = executable(engine)
     requirements = ROOT / folder / "requirements.txt"
-    subprocess.run([str(python), "-m", "pip", "install", "--upgrade", "pip", "wheel"], check=True)
+    install_packages(python, "pip", "wheel")
     if engine == "chatterbox":
         # Perth still imports pkg_resources, which setuptools removed in 81.
         install_packages(python, "setuptools<81")
         # Chatterbox requires NumPy < 2 on Python 3.11.
         install_packages(python, "numpy>=1.24,<2.0")
-    install_packages(python, "-r", str(requirements))
-    if engine in ("chatterbox", "qwen") and nvidia_available():
+    # Install CUDA wheels first so the requirements step can reuse them instead
+    # of downloading a second, incompatible PyTorch build first.
+    if nvidia_available():
         print(f"NVIDIA GPU detected; installing CUDA-enabled PyTorch 2.6.0 (CUDA 12.4 wheels) for {engine}…")
-        cuda_packages = ["torch==2.6.0", "torchaudio==2.6.0"]
+        cuda_packages = ["torch==2.6.0+cu124", "torchaudio==2.6.0+cu124"]
         if engine == "chatterbox":
-            cuda_packages.append("torchvision==0.21.0")
-        install_packages(
-            python, "--force-reinstall", *cuda_packages,
-            "--index-url", TORCH_CUDA_INDEX,
-            "--extra-index-url", "https://pypi.org/simple",
-        )
+            cuda_packages.append("torchvision==0.21.0+cu124")
+        if uv_executable() is not None:
+            install_packages(python, "--torch-backend", "cu124", *cuda_packages)
+        else:
+            install_packages(
+                python, *cuda_packages,
+                "--index-url", TORCH_CUDA_INDEX,
+                "--extra-index-url", "https://pypi.org/simple",
+            )
+    install_packages(python, "-r", str(requirements))
+    verify = ("from qwen_tts import Qwen3TTSModel" if engine == "qwen" else
+              "from chatterbox.mtl_tts import ChatterboxMultilingualTTS; "
+              "import perth; assert callable(perth.PerthImplicitWatermarker)")
+    subprocess.run([str(python), "-c", f"import torch, fastapi, uvicorn, soundfile; {verify}"], check=True)
+    marker.write_text("complete\n", encoding="utf-8")
     print(f"Installed {engine} worker environment at {env}")
     return 0
 
@@ -249,4 +283,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

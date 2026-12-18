@@ -40,6 +40,19 @@ const CREDENTIAL_SERVICE:&str="com.ishaan.kotoba";
 const CREDENTIAL_ACCOUNT:&str="groq-api-key";
 #[derive(Default)]
 struct WorkerState { children: Mutex<HashMap<String,Child>> }
+struct InstallJob { cancelled: Arc<AtomicBool>, child: Option<Child> }
+#[derive(Default)]
+struct InstallState { jobs: Mutex<HashMap<String,InstallJob>> }
+fn stop_install_jobs(state:&InstallState){
+    if let Ok(mut jobs)=state.jobs.lock(){
+        for job in jobs.values_mut(){
+            job.cancelled.store(true,Ordering::SeqCst);
+            if let Some(child)=job.child.as_mut(){terminate_process_tree(child);}
+            job.child=None;
+        }
+    }
+}
+impl Drop for InstallState { fn drop(&mut self){stop_install_jobs(self);} }
 fn shutdown_workers(workers:&WorkerState){
     if let Ok(mut children)=workers.children.lock(){
         for child in children.values_mut(){terminate_process_tree(child);}
@@ -602,6 +615,7 @@ async fn ensure_huggingface_cli(app:&tauri::AppHandle)->Result<PathBuf,String>{
     huggingface_cli().ok_or_else(||"Hugging Face CLI setup reported success, but its managed executable was not found.".into())
 }
 fn worker_environment_ready(engine:&str)->bool{
+    if !worker_python(engine).parent().and_then(|p|p.parent()).map(|p|p.join(".kotoba-install-complete").is_file()).unwrap_or(false){return false;}
     let engine_module=if engine=="qwen"{"qwen_tts"}else{"chatterbox"};
     let modules=format!("['fastapi','uvicorn','soundfile','torch','{engine_module}']");
     let watermark_check=if engine=="chatterbox"{"import perth; ready = ready and callable(perth.PerthImplicitWatermarker);"}else{""};
@@ -733,10 +747,30 @@ fn worker_installed(engine:String)->Result<bool,String>{
     let (worker,_)=worker_details(&engine)?;Ok(worker_python(worker).is_file()&&worker_environment_ready(worker))
 }
 #[tauri::command]
-async fn install_worker(engine:String,app:tauri::AppHandle)->Result<String,String>{
+fn worker_install_partial(engine:String)->Result<bool,String>{
     let (worker,_)=worker_details(&engine)?;
-    // Qwen recommends 3.12, but its package supports 3.11 and many Windows
-    // installs already have 3.11 for Chatterbox. Keep both workers isolated.
+    let env=app_dir().join("workers").join(worker).join(".venv");
+    Ok(env.exists()&&!env.join(".kotoba-install-complete").is_file())
+}
+#[tauri::command]
+fn pause_worker_install(engine:String,state:tauri::State<'_,InstallState>)->Result<String,String>{
+    let (worker,_)=worker_details(&engine)?;
+    let mut jobs=state.jobs.lock().map_err(|e|e.to_string())?;
+    let Some(job)=jobs.get_mut(worker) else{return Err("No installation is running for this worker.".into());};
+    job.cancelled.store(true,Ordering::SeqCst);
+    if let Some(mut child)=job.child.take(){terminate_process_tree(&mut child);}
+    Ok("Worker installation paused. Completed packages are retained.".into())
+}
+#[tauri::command]
+async fn install_worker(engine:String,app:tauri::AppHandle,state:tauri::State<'_,InstallState>)->Result<String,String>{
+    let (worker,_)=worker_details(&engine)?;
+    let cancelled=Arc::new(AtomicBool::new(false));
+    {
+        let mut jobs=state.jobs.lock().map_err(|e|e.to_string())?;
+        if jobs.contains_key(worker){return Err("This worker is already being installed.".into());}
+        jobs.insert(worker.into(),InstallJob{cancelled:cancelled.clone(),child:None});
+    }
+    let result=async {
     let script=worker_manager_script(&app)?;
     #[cfg(windows)]
     let python=ensure_python311().await?;
@@ -744,14 +778,44 @@ async fn install_worker(engine:String,app:tauri::AppHandle)->Result<String,Strin
     let python=ensure_python311().await?;
     #[cfg(not(any(windows,target_os="linux",target_os="macos")))]
     let python=PathBuf::from("python3.11");
-    let mut command=tokio::process::Command::new(python);
-    command.args([script.display().to_string(),"install".into(),worker.into()]);
+    if cancelled.load(Ordering::SeqCst){return Err("Worker installation paused.".into());}
+    let logs=app_dir().join("logs");fs::create_dir_all(&logs).map_err(|e|e.to_string())?;
+    let log_path=logs.join(format!("{worker}-install.log"));
+    let log=OpenOptions::new().create(true).append(true).open(&log_path).map_err(|e|e.to_string())?;
+    let stdout=log.try_clone().map_err(|e|e.to_string())?;
+    let mut command=Command::new(python);
+    command.args([script.as_os_str(),std::ffi::OsStr::new("install"),std::ffi::OsStr::new(worker)])
+        .stdin(Stdio::null()).stdout(Stdio::from(stdout)).stderr(Stdio::from(log));
     #[cfg(windows)]
-    command.creation_flags(0x08000000);
-    let output=command.output().await;
-    let output=output.map_err(|e|format!("Python 3.11 launcher not found: {e}"))?;
-    if !output.status.success(){let detail=String::from_utf8_lossy(&output.stderr);return Err(format!("Could not install {worker} worker: {}",detail.chars().rev().take(3000).collect::<String>().chars().rev().collect::<String>()));}
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    {use std::os::windows::process::CommandExt;command.creation_flags(0x08000000);}
+    #[cfg(any(target_os="linux",target_os="macos"))]
+    {use std::os::unix::process::CommandExt;command.process_group(0);}
+    {
+        let mut jobs=state.jobs.lock().map_err(|e|e.to_string())?;
+        if cancelled.load(Ordering::SeqCst){return Err("Worker installation paused.".into());}
+        let child=command.spawn().map_err(|e|format!("Could not start worker installation: {e}"))?;
+        jobs.get_mut(worker).ok_or("Installation was stopped.")?.child=Some(child);
+    }
+    loop {
+        if cancelled.load(Ordering::SeqCst){return Err("Worker installation paused.".into());}
+        let status={
+            let mut jobs=state.jobs.lock().map_err(|e|e.to_string())?;
+            match jobs.get_mut(worker).and_then(|job|job.child.as_mut()){
+                Some(child)=>child.try_wait().map_err(|e|e.to_string())?,
+                None=>return Err("Worker installation paused.".into()),
+            }
+        };
+        if let Some(status)=status{
+            if status.success(){return Ok(format!("{worker} worker installed successfully."));}
+            return Err(format!("Could not install {worker} worker ({status}). Log: {}\n{}",log_path.display(),worker_log_tail(&log_path)));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    }
+    }.await;
+    if let Ok(mut jobs)=state.jobs.lock(){
+        if let Some(mut job)=jobs.remove(worker){if let Some(child)=job.child.as_mut(){if child.try_wait().ok().flatten().is_none(){terminate_process_tree(child);}}}
+    }
+    result
 }
 fn worker_directory(app:&tauri::AppHandle,engine:&str)->Result<PathBuf,String>{
     let mut candidates=Vec::new();
@@ -1308,7 +1372,7 @@ pub fn run(){
     let dir=app_dir();let db=Connection::open(dir.join("tutor.sqlite3")).expect("open app database");
     initialize_database(&db).expect("initialize app database");
     let state=AppState{db:Mutex::new(db),settings_path:dir.join("settings.json"),download_cancellations:Mutex::new(HashMap::new()),hf_cli_install:tokio::sync::Mutex::new(())};
-    let app=tauri::Builder::default().plugin(tauri_plugin_dialog::init()).manage(state).manage(WorkerState::default())
+    let app=tauri::Builder::default().plugin(tauri_plugin_dialog::init()).manage(state).manage(WorkerState::default()).manage(InstallState::default())
         .on_permission_request(|_,kind|match kind{
             // WebKitGTK's default is to deny media requests. Kotoba only asks for
             // microphone access when the user starts recording; camera requests
@@ -1320,13 +1384,15 @@ pub fn run(){
             if matches!(event,tauri::WindowEvent::CloseRequested{..}){
                 let workers=window.state::<WorkerState>();
                 shutdown_workers(&workers);
+                stop_install_jobs(&window.state::<InstallState>());
             }
         })
-        .invoke_handler(tauri::generate_handler![load_settings,save_settings,export_data_backup,restore_data_backup,record_study_time,get_study_progress,export_learning_items,export_text_learning,import_learning_items,import_text_learning,add_dictionary_entries,correct_message,chat,transcribe,synthesize,save_audio_file,import_voice_reference,read_character_avatar,export_character,import_character,delete_voice_reference,download_tts_model,cancel_model_download,list_installed_models,remove_tts_model,delete_partial_model_download,worker_installed,install_worker,start_worker,stop_worker,worker_health,save_chat,list_chats,delete_chat,delete_all_chats,load_chat,list_learning_items,save_learning_item,review_learning_card,delete_learning_item,delete_all_learning_items]).build(tauri::generate_context!()).expect("error while building Voice Language Tutor");
+        .invoke_handler(tauri::generate_handler![load_settings,save_settings,export_data_backup,restore_data_backup,record_study_time,get_study_progress,export_learning_items,export_text_learning,import_learning_items,import_text_learning,add_dictionary_entries,correct_message,chat,transcribe,synthesize,save_audio_file,import_voice_reference,read_character_avatar,export_character,import_character,delete_voice_reference,download_tts_model,cancel_model_download,list_installed_models,remove_tts_model,delete_partial_model_download,worker_installed,worker_install_partial,install_worker,pause_worker_install,start_worker,stop_worker,worker_health,save_chat,list_chats,delete_chat,delete_all_chats,load_chat,list_learning_items,save_learning_item,review_learning_card,delete_learning_item,delete_all_learning_items]).build(tauri::generate_context!()).expect("error while building Voice Language Tutor");
     app.run(|handle,event|{
         if matches!(event,tauri::RunEvent::ExitRequested{..}|tauri::RunEvent::Exit){
             let workers=handle.state::<WorkerState>();
             shutdown_workers(&workers);
+            stop_install_jobs(&handle.state::<InstallState>());
         }
     });
 }

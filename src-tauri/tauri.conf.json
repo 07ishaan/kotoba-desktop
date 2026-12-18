@@ -43,8 +43,10 @@
     },
     "resources": {
       "../workers/manage.py": "workers/manage.py",
-      "../workers/chatterbox/": "workers/chatterbox/",
-      "../workers/qwen/": "workers/qwen/"
+      "../workers/chatterbox/app.py": "workers/chatterbox/app.py",
+      "../workers/chatterbox/requirements.txt": "workers/chatterbox/requirements.txt",
+      "../workers/qwen/app.py": "workers/qwen/app.py",
+      "../workers/qwen/requirements.txt": "workers/qwen/requirements.txt"
     },
     "category": "Education",
     "shortDescription": "AI-powered voice language tutor",
