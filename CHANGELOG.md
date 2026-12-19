@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Stop prolonged Qwen Base codec repetition after checking decoded silence.
+  Trim excess trailing silence in Qwen WAVs, leaving 200 ms after the last
+  audible sample when trimming.
+
 - Scoped generated speech to the active voice and conversation. Added Qwen Base
   output checks, one bounded retry, managed synthesis timeouts, stage feedback,
   a conversation stop control and Linux playback recovery. Only Chatterbox adds cheerful

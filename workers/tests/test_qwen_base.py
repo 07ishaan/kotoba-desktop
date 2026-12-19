@@ -44,3 +44,33 @@ class BaseTests(unittest.TestCase):
                 self.assertEqual(kwargs["text"], text)
                 default = None if kind == "custom" else "Natural conversational voice with a steady pace."
                 self.assertEqual(kwargs["instruct"], direction or default)
+
+
+class SilenceTests(unittest.TestCase):
+    def test_internal_pause_and_quiet_final_syllable_survive(self):
+        np = app.np
+        audio = np.r_[np.ones(400), np.zeros(2000), np.full(300, .002), np.zeros(5000)]
+        trimmed = app.trim_quiet_tail(audio, 1000)
+        np.testing.assert_array_equal(trimmed, audio[:2900])
+        self.assertIs(app.trim_quiet_tail(trimmed, 1000), trimmed)
+
+    def test_only_repeated_silent_frames_trigger_end_token(self):
+        from types import SimpleNamespace
+        torch = app.torch
+        talker = torch.nn.Identity()
+        talker.config = SimpleNamespace(codec_eos_token_id=7)
+        decode = Mock()
+        active = SimpleNamespace(model=SimpleNamespace(
+            talker=talker, speech_tokenizer=SimpleNamespace(decode=decode)))
+        np = app.np
+        quiet = np.r_[np.ones(1200), np.zeros(1000)]
+        for signal, repeated, stop in [(quiet, True, True), (quiet, False, False),
+                                        (np.ones(2200), True, False), (np.zeros(2200), True, False)]:
+            decode.return_value = ([signal], 1000)
+            with app.stop_silent_loop(active):
+                for i in range(28):
+                    frame = torch.tensor([[1 if repeated else i, 0]])
+                    result = talker(SimpleNamespace(hidden_states=(None, frame),
+                                                    logits=torch.zeros(1, 1, 8)))
+                self.assertEqual(result.logits.argmax().item() == 7, stop)
+            self.assertFalse(talker._forward_hooks)

@@ -24,7 +24,20 @@ On Bazzite check the qwen-worker.log file under the application data logs direct
 ## Local evidence
 
 - Windows RTX 3060, installed Qwen Base, three direct worker syntheses. Repeating the same greeting after a different two-sentence reply yielded identical WAV bytes. No speaker similarity score was calculated.
-- Six Python tests for environment recovery and Qwen decode handling. Run python -B -m unittest discover -s workers/tests -v with the worker interpreter.
+- Nine Python tests for environment recovery and Qwen decode handling. Run python -B -m unittest discover -s workers/tests -v with the worker interpreter.
 - Two Rust tests for timeout arithmetic and process ID matching. Run cargo test --manifest-path src-tauri/Cargo.toml --lib.
 - Run npm run build then node scripts/ui-smoke.cjs with Chrome installed and playwright-core available to Node. The smoke test uses a simulated desktop bridge and Linux user agent in Chrome. It covers a stalled request and cancellation, history filtering, selection to draft, keyboard filters, level totals, device settings and reduced motion. It cannot validate WebKitGTK.
 - Vite reports large dictionary chunks. Measure dictionary loading on lower-memory devices before changing the dataset layout.
+
+## Qwen silence regression
+
+The full-text Base pass checks repeated frames for a quiet final second following
+audible output. The check depends on the installed Qwen talker interface. The
+worker still trims quiet WAV tails if that interface is unavailable. The check
+can mistake an unusually long internal silent loop for the end of a reply.
+Compare sentence endings, particularly in slower multi-sentence samples.
+
+On a Windows RTX 3060, two affected replies took 24.28 and 23.58 seconds to
+decode before the change and 17.27 and 17.70 seconds after it. Their final WAVs
+lasted 5.18 and 4.70 seconds. The last active 80 ms windows stayed the same.
+A two-sentence control remained 4.72 seconds. These are individual runs.

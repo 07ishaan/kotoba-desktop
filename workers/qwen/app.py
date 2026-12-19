@@ -9,7 +9,8 @@ import signal
 import threading
 import time
 import traceback
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from contextlib import contextmanager
 from pathlib import Path
 
 import soundfile as sf
@@ -143,15 +144,91 @@ def checked_method(active, name: str, required: tuple[str, ...]):
     return method
 
 
-def generate_base(generate, text, language, conditioning):
+def trim_quiet_tail(wave, rate):
+    """Keep all internal pauses and 200 ms of breathing room after speech."""
+    samples = np.asarray(wave)
+    if samples.ndim != 1 or len(samples) < rate // 2 or not np.isfinite(samples).all():
+        return wave
+    # Conservative peak threshold (-60 dBFS), including quiet final consonants.
+    audible = np.flatnonzero(np.abs(samples) > 0.001)
+    if not audible.size:
+        return wave
+    end = int(audible[-1]) + 1
+    if len(samples) - end < rate // 2:
+        return wave
+    return samples[:end + rate // 5]
+
+
+@contextmanager
+def stop_silent_loop(active):
+    """Watch single-utterance Qwen Base decodes while the worker lock is held."""
+    core = getattr(active, "model", None)
+    talker = getattr(core, "talker", None)
+    decode = getattr(getattr(core, "speech_tokenizer", None), "decode", None)
+    eos = getattr(getattr(talker, "config", None), "codec_eos_token_id", None)
+    if not isinstance(talker, torch.nn.Module) or not callable(decode) or not isinstance(eos, int):
+        yield
+        return
+
+    # The installed Qwen wrapper does not forward custom stopping criteria.
+    # Its talker returns one complete codec frame per step in hidden_states.
+    frames = deque(maxlen=48)
+    steps = 0
+    disabled = False
+
+    def check_tail(module, inputs, output):
+        nonlocal steps, disabled
+        if disabled:
+            return
+        hidden = getattr(output, "hidden_states", None)
+        frame = hidden[-1] if isinstance(hidden, tuple) and hidden else None
+        if not torch.is_tensor(frame) or frame.ndim != 2 or frame.shape[0] != 1:
+            return
+        frames.append(frame[0])
+        steps += 1
+        if steps < 28 or steps % 4:
+            return
+        try:
+            codes = torch.stack(list(frames))
+            # 16 repeated primary codes (~1.28s) suggest a loop. Never stop
+            # from code repetition alone: decode and check for actual silence.
+            if not torch.all(codes[-16:, 0] == codes[-1, 0]).item():
+                return
+            audio, rate = decode([{"audio_codes": codes}])
+            probe = np.asarray(audio[0])
+            if probe.ndim != 1 or len(probe) < 2 * rate:
+                return
+            tail = probe[-rate:]
+            if not (np.max(np.abs(probe[:-rate])) > 0.003 and
+                    np.max(np.abs(tail)) < 0.001):
+                return
+            logits = output.logits
+            if logits.ndim == 3 and 0 <= eos < logits.shape[-1]:
+                logits[0, -1, eos] = torch.finfo(logits.dtype).max
+                print(f"Qwen Base stopped silent loop at frame {steps}", flush=True)
+        except torch.cuda.OutOfMemoryError:
+            raise
+        except (AttributeError, IndexError, RuntimeError, ValueError, TypeError) as error:
+            disabled = True
+            print(f"Qwen silence check unavailable: {type(error).__name__}", flush=True)
+
+    handle = talker.register_forward_hook(check_tail)
+    try:
+        yield
+    finally:
+        handle.remove()
+
+
+def generate_base(generate, text, language, conditioning, active=None):
     # 12 Hz codec. Bound runaway short replies, leaving room for slow speech.
     limit = min(2048, max(144, 48 + 8 * len(text.strip())))
     for full_text in (True, False):
         started = time.monotonic()
         print(f"Qwen Base decode: chars={len(text)} limit={limit} full_text={full_text}", flush=True)
-        wavs, rate = generate(text=text, language=language, **conditioning,
-                              non_streaming_mode=full_text, max_new_tokens=limit,
-                              **BASE_GENERATION_SETTINGS)
+        with stop_silent_loop(active if full_text else None):
+            wavs, rate = generate(text=text, language=language, **conditioning,
+                                  non_streaming_mode=full_text, max_new_tokens=limit,
+                                  **BASE_GENERATION_SETTINGS)
         wave = np.asarray(wavs[0]) if wavs is not None and len(wavs) else np.array([])
         seconds = len(wave) / rate if rate and wave.ndim else 0
         print(f"Qwen Base result: audio={seconds:.2f}s elapsed={time.monotonic()-started:.2f}s", flush=True)
@@ -215,9 +292,9 @@ def synthesize(request: SynthesisRequest):
                 conditioning = ({"voice_clone_prompt": prompt} if prompt is not None else
                                 {"ref_audio": str(ref), "ref_text": reference_text,
                                  "x_vector_only_mode": False})
-                wavs, sample_rate = generate_base(generate, request.text, language, conditioning)
+                wavs, sample_rate = generate_base(generate, request.text, language, conditioning, active)
             buf = io.BytesIO()
-            sf.write(buf, wavs[0], int(sample_rate), format="WAV", subtype="PCM_16")
+            sf.write(buf, trim_quiet_tail(wavs[0], int(sample_rate)), int(sample_rate), format="WAV", subtype="PCM_16")
             return Response(buf.getvalue(), media_type="audio/wav")
     except HTTPException:
         raise
