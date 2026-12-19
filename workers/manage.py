@@ -217,6 +217,8 @@ def install(engine: str) -> int:
     stop_stale_windows_worker(engine)
     create_environment(env)
     marker = env / ".kotoba-install-complete"
+    pending = env / ".kotoba-installing"
+    pending.touch()
     marker.unlink(missing_ok=True)
     python = executable(engine)
     requirements = ROOT / folder / "requirements.txt"
@@ -247,6 +249,7 @@ def install(engine: str) -> int:
               "import perth; assert callable(perth.PerthImplicitWatermarker)")
     subprocess.run([str(python), "-c", f"import torch, fastapi, uvicorn, soundfile; {verify}"], check=True)
     marker.write_text("complete\n", encoding="utf-8")
+    pending.unlink(missing_ok=True)
     print(f"Installed {engine} worker environment at {env}")
     return 0
 

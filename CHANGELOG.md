@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Scoped generated speech to the active voice and conversation. Added Qwen Base
+  output checks, one bounded retry, managed synthesis timeouts, stage feedback,
+  a conversation stop control and Linux playback recovery. Only Chatterbox adds cheerful
+  endings. All Qwen variants preserve the original punctuation.
+- Added device preferences, chat-to-study drafts, library filters and sorting,
+  history search and learned counts by JLPT level. Grouped file actions under
+  Manage files and added a twilight illustration and reduced-motion styling.
+- See [desktop review](docs/DESKTOP_REVIEW.md) for test scope and remaining gaps.
+
 - Grant microphone permission requests to Kotoba's Tauri WebView while leaving camera
   requests ungranted, fixing WebKitGTK's Linux default-deny behavior.
 - Prefer concurrent `uv pip` downloads for worker dependencies when the managed helper is

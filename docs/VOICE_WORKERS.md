@@ -35,10 +35,9 @@ automatically the first time the user downloads a model. Worker setup remains in
 The Chatterbox adapter uses a trailing quiet-gap heuristic to remove post-speech
 artifacts. It does not trim or fade every generated waveform, which could otherwise
 clip the final phoneme.
-Japanese full stops receive an audio-only cheerful ending cue across TTS engines; chat
-text and displayed punctuation stay as generated. Chatterbox uses a modest
-expressiveness setting, and Qwen CustomVoice/VoiceDesign use a warm delivery
-instruction. These are prosody cues, not guaranteed phrase-final pitch contours.
+Only Chatterbox applies a cheerful ending cue to Japanese full stops during synthesis.
+Qwen keeps the original punctuation. CustomVoice uses the selected speaker and
+VoiceDesign defaults to a neutral description when no character direction is set.
 Characters can optionally use a reference clip with Chatterbox Multilingual or Qwen3-TTS
 Base voice cloning. Kotoba copies the selected file into its local `voice-references`
 app-data folder and passes that app-owned path to the worker at synthesis time. WAV is

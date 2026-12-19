@@ -36,7 +36,6 @@ MODEL_TYPES = {
 LANGUAGES = {"ja":"Japanese", "en":"English", "zh":"Chinese", "ko":"Korean",
              "fr":"French", "de":"German", "es":"Spanish", "it":"Italian",
              "pt":"Portuguese", "ru":"Russian"}
-CHEERFUL_DELIVERY = "Warm, cheerful delivery with a light, upbeat phrase ending."
 # Keep Qwen's recommended sampling path, while fixing the seed for repeatable
 # decoding. Reuse the encoded speaker prompt below so reference audio isn't encoded
 # again for every reply.
@@ -144,6 +143,26 @@ def checked_method(active, name: str, required: tuple[str, ...]):
     return method
 
 
+def generate_base(generate, text, language, conditioning):
+    # 12 Hz codec. Bound runaway short replies, leaving room for slow speech.
+    limit = min(2048, max(144, 48 + 8 * len(text.strip())))
+    for full_text in (True, False):
+        started = time.monotonic()
+        print(f"Qwen Base decode: chars={len(text)} limit={limit} full_text={full_text}", flush=True)
+        wavs, rate = generate(text=text, language=language, **conditioning,
+                              non_streaming_mode=full_text, max_new_tokens=limit,
+                              **BASE_GENERATION_SETTINGS)
+        wave = np.asarray(wavs[0]) if wavs is not None and len(wavs) else np.array([])
+        seconds = len(wave) / rate if rate and wave.ndim else 0
+        print(f"Qwen Base result: audio={seconds:.2f}s elapsed={time.monotonic()-started:.2f}s", flush=True)
+        if (seconds >= 0.12 and seconds * 12 < limit - 1 and
+                np.isfinite(wave).all() and np.max(np.abs(wave)) >= 0.0001):
+            return wavs, rate
+        # Change text conditioning on retry, keeping the speaker and both decoders fixed.
+        limit = min(2048, limit * 2)
+    raise RuntimeError("Qwen Base produced silent, invalid or overlong audio twice. Try a shorter reply.")
+
+
 @app.post("/synthesize")
 def synthesize(request: SynthesisRequest):
     try:
@@ -156,7 +175,7 @@ def synthesize(request: SynthesisRequest):
                 raise HTTPException(400, "Qwen Base requires the exact transcript of the reference audio.")
         with lock:
             active, kind = load_model(request.engine)
-            # Identical seed/settings make decoding repeatable without forcing slow
+            # Seeding keeps CustomVoice and VoiceDesign repeatable without forcing
             # greedy decoding. Synthesis is serialized, so global RNG seeding is safe.
             torch.manual_seed(42)
             if torch.cuda.is_available():
@@ -166,12 +185,12 @@ def synthesize(request: SynthesisRequest):
                 generate = checked_method(active, "generate_custom_voice", ("text", "language", "speaker"))
                 wavs, sample_rate = generate(
                     text=request.text, language=language, speaker=request.speaker,
-                    instruct=request.instruct or CHEERFUL_DELIVERY, **GENERATION_SETTINGS)
+                    instruct=request.instruct.strip() or None, **GENERATION_SETTINGS)
             elif kind == "design":
                 generate = checked_method(active, "generate_voice_design", ("text", "language", "instruct"))
                 wavs, sample_rate = generate(
                     text=request.text, language=language,
-                    instruct=request.instruct or CHEERFUL_DELIVERY, **GENERATION_SETTINGS)
+                    instruct=request.instruct.strip() or "Natural conversational voice with a steady pace.", **GENERATION_SETTINGS)
             else:
                 if not request.reference_audio:
                     raise HTTPException(400, "Base voice-cloning model requires reference_audio.")
@@ -193,34 +212,10 @@ def synthesize(request: SynthesisRequest):
                     voice_prompt_cache.move_to_end(cache_key)
                     while len(voice_prompt_cache) > VOICE_PROMPT_CACHE_SIZE:
                         voice_prompt_cache.popitem(last=False)
-                if prompt is not None:
-                    wavs, sample_rate = generate(
-                        text=request.text, language=language, voice_clone_prompt=prompt,
-                        non_streaming_mode=True, **BASE_GENERATION_SETTINGS)
-                else:
-                    # Older qwen-tts versions don't expose prebuilt prompt support.
-                    wavs, sample_rate = generate(
-                        text=request.text, language=language, ref_audio=str(ref),
-                        ref_text=reference_text, x_vector_only_mode=False,
-                        non_streaming_mode=True, **BASE_GENERATION_SETTINGS)
-                # An empty or silent decode cannot be played. Retry once with
-                # restrained sampling while keeping the same reference prompt.
-                waveform = np.asarray(wavs[0]) if len(wavs) else np.array([])
-                if not waveform.size or not np.isfinite(waveform).all() or np.max(np.abs(waveform)) < 0.0001:
-                    retry_settings = {"do_sample": True, "subtalker_dosample": True,
-                                      "temperature": 0.65, "subtalker_temperature": 0.65,
-                                      "top_k": 20, "subtalker_top_k": 20,
-                                      "repetition_penalty": 1.05}
-                    if prompt is not None:
-                        wavs, sample_rate = generate(text=request.text, language=language,
-                            voice_clone_prompt=prompt, non_streaming_mode=True, **retry_settings)
-                    else:
-                        wavs, sample_rate = generate(text=request.text, language=language,
-                            ref_audio=str(ref), ref_text=reference_text, x_vector_only_mode=False,
-                            non_streaming_mode=True, **retry_settings)
-                    waveform = np.asarray(wavs[0]) if len(wavs) else np.array([])
-                    if not waveform.size or not np.isfinite(waveform).all() or np.max(np.abs(waveform)) < 0.0001:
-                        raise RuntimeError("Qwen Base returned empty or silent audio after retry.")
+                conditioning = ({"voice_clone_prompt": prompt} if prompt is not None else
+                                {"ref_audio": str(ref), "ref_text": reference_text,
+                                 "x_vector_only_mode": False})
+                wavs, sample_rate = generate_base(generate, request.text, language, conditioning)
             buf = io.BytesIO()
             sf.write(buf, wavs[0], int(sample_rate), format="WAV", subtype="PCM_16")
             return Response(buf.getvalue(), media_type="audio/wav")

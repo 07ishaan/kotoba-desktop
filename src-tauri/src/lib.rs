@@ -186,7 +186,7 @@ fn system_prompt(c:&Value, level:&str, length:&str, mode:&str, correction_intens
     let native=c["native_language"].as_str().unwrap_or("English");
     let personality=c["personality"].as_str().unwrap_or("Friendly and patient.");
     let length_rule=match length {"short"=>"Keep each target-language reply to one concise sentence.","detailed"=>"Give 3 to 5 clear sentences with useful detail.",_=>"Keep each target-language reply to 1 to 3 short sentences."};
-    let delivery_rule="Use a warm, cheerful conversational delivery. Speak Japanese full stops with a light, upbeat phrase ending rather than a flat or stern drop. Keep the written punctuation natural.";
+    let delivery_rule="Keep the written punctuation natural.";
     let mode_rule=match mode {
         "immersion"=>"Use Japanese immersion: keep the conversation in Japanese, avoid unsolicited English, and explain only when the learner asks or is clearly stuck.",
         "grammar"=>"Practice one useful grammar pattern at a time. Invite the learner to use it, then explain its use briefly in the native-language note.",
@@ -425,14 +425,47 @@ async fn transcribe(audio_base64:String,mime_type:String,language_code:String,ap
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 struct TtsRequest{text:String,language_code:String,engine:String,worker_url:String,reference_audio_id:Option<String>,reference_audio_text:Option<String>,voice_description:Option<String>,voice_speaker:Option<String>}
+fn synthesis_timeout_seconds(text: &str, managed: bool) -> u64 {
+    if managed {
+        120 + 2 * text.chars().take(390).count() as u64
+    } else {
+        900
+    }
+}
+
+fn owns_request(expected: Option<u32>, current: Option<u32>) -> bool {
+    expected.is_some() && current == expected
+}
+
+#[cfg(test)]
+mod speech_tests {
+    use super::*;
+
+    #[test]
+    fn timeout_counts_japanese_characters_and_caps_long_requests() {
+        assert_eq!(synthesis_timeout_seconds("\u{65e5}\u{672c}", true), 124);
+        assert_eq!(synthesis_timeout_seconds(&"a".repeat(5000), true), 900);
+        assert_eq!(synthesis_timeout_seconds("hi", false), 900);
+    }
+
+    #[test]
+    fn timeout_leaves_unmanaged_and_restarted_workers_alone() {
+        assert!(!owns_request(None, None));
+        assert!(!owns_request(None, Some(4)));
+        assert!(!owns_request(Some(4), None));
+        assert!(!owns_request(Some(4), Some(5)));
+        assert!(owns_request(Some(4), Some(4)));
+    }
+}
+
 #[tauri::command]
-async fn synthesize(request:TtsRequest)->Result<String,String>{
+async fn synthesize(request:TtsRequest,state:tauri::State<'_,WorkerState>)->Result<String,String>{
     if request.text.trim().is_empty(){return Err("There is no text to synthesize.".into());}
     if matches!(request.engine.as_str(),"qwen3-tts-1.7b-base"|"chatterbox-multilingual"){
         if request.reference_audio_id.as_deref().map(str::trim).unwrap_or("").is_empty(){return Err("Voice cloning requires reference audio. Add it in Character Studio.".into());}
         if request.reference_audio_text.as_deref().map(str::trim).unwrap_or("").is_empty(){return Err("Voice cloning requires the exact reference audio transcript. Save it in Character Studio.".into());}
     }
-    let client=Client::new();
+    let client=Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().map_err(|e|e.to_string())?;
     let mut base=request.worker_url.trim_end_matches('/').to_string();
     if request.engine.starts_with("qwen3-tts-") && base.ends_with(":17494") {
         base.truncate(base.len()-6);
@@ -443,8 +476,7 @@ async fn synthesize(request:TtsRequest)->Result<String,String>{
         return Err("TTS worker URL must use HTTP on localhost only.".into());
     }
     let url=format!("{base}/synthesize");
-    let spoken_text=request.text.replace('。',"！");
-    let mut body=json!({"text":spoken_text,"language":request.language_code,"engine":request.engine});
+    let mut body=json!({"text":request.text.trim(),"language":request.language_code,"engine":request.engine});
     if matches!(request.engine.as_str(),"qwen3-tts-0.6b-custom"|"qwen3-tts-1.7b-custom"|"qwen3-tts-1.7b-design"){
         let description=request.voice_description.as_deref().unwrap_or("").trim();
         if description.chars().count()>1000{return Err("Voice description must be 1,000 characters or fewer.".into());}
@@ -460,9 +492,34 @@ async fn synthesize(request:TtsRequest)->Result<String,String>{
             body["reference_text"]=json!(reference_text.trim());
         }
     }
-    let r=client.post(url).json(&body).timeout(std::time::Duration::from_secs(900)).send().await.map_err(|e|format!("TTS worker request failed. Check the worker status and log in Voice Studio. {e}"))?;
-    let status=r.status();if !status.is_success(){return Err(format!("TTS worker returned {status}: {}",r.text().await.unwrap_or_default()));}
-    let bytes=r.bytes().await.map_err(|e|e.to_string())?;
+    let (worker,port)=worker_details(&request.engine)?;
+    let managed_pid=if base==format!("http://127.0.0.1:{port}"){
+        state.children.lock().map_err(|e|e.to_string())?.get(worker).map(Child::id)
+    }else{None};
+    // Limit the entire exchange, including a stalled response body. CPU inference
+    // and long sentences need more time than a short GPU conversation turn.
+    let seconds=synthesis_timeout_seconds(&request.text,managed_pid.is_some());
+    let exchange=async {
+        let response=client.post(url).json(&body).send().await.map_err(|e|format!("TTS worker request failed. {e}"))?;
+        let status=response.status();
+        if !status.is_success(){return Err(format!("TTS worker returned {status}: {}",response.text().await.unwrap_or_default()));}
+        response.bytes().await.map_err(|e|format!("TTS audio transfer failed: {e}"))
+    };
+    let bytes=match tokio::time::timeout(std::time::Duration::from_secs(seconds),exchange).await{
+        Ok(result)=>result?,
+        Err(_)=>{
+            let stalled={
+                let mut children=state.children.lock().map_err(|e|e.to_string())?;
+                if owns_request(managed_pid,children.get(worker).map(Child::id)){
+                    children.remove(worker)
+                }else{None}
+            };
+            if let Some(mut child)=stalled{
+                tokio::task::spawn_blocking(move||terminate_process_tree(&mut child)).await.map_err(|e|e.to_string())?;
+            }
+            return Err(format!("{worker} synthesis timed out after {seconds}s. Retry with Play voice. Log: {}",app_dir().join("logs").join(format!("{worker}-worker.log")).display()));
+        }
+    };
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 #[derive(Clone,Serialize)]
@@ -615,7 +672,8 @@ async fn ensure_huggingface_cli(app:&tauri::AppHandle)->Result<PathBuf,String>{
     huggingface_cli().ok_or_else(||"Hugging Face CLI setup reported success, but its managed executable was not found.".into())
 }
 fn worker_environment_ready(engine:&str)->bool{
-    if !worker_python(engine).parent().and_then(|p|p.parent()).map(|p|p.join(".kotoba-install-complete").is_file()).unwrap_or(false){return false;}
+    // Pre-marker installs are valid if the original dependency checks pass.
+    if app_dir().join("workers").join(engine).join(".venv").join(".kotoba-installing").exists(){return false;}
     let engine_module=if engine=="qwen"{"qwen_tts"}else{"chatterbox"};
     let modules=format!("['fastapi','uvicorn','soundfile','torch','{engine_module}']");
     let watermark_check=if engine=="chatterbox"{"import perth; ready = ready and callable(perth.PerthImplicitWatermarker);"}else{""};
@@ -750,7 +808,7 @@ fn worker_installed(engine:String)->Result<bool,String>{
 fn worker_install_partial(engine:String)->Result<bool,String>{
     let (worker,_)=worker_details(&engine)?;
     let env=app_dir().join("workers").join(worker).join(".venv");
-    Ok(env.exists()&&!env.join(".kotoba-install-complete").is_file())
+    Ok(env.exists()&&(env.join(".kotoba-installing").exists()||(!env.join(".kotoba-install-complete").is_file()&&!worker_environment_ready(worker))))
 }
 #[tauri::command]
 fn pause_worker_install(engine:String,state:tauri::State<'_,InstallState>)->Result<String,String>{

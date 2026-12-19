@@ -28,6 +28,16 @@ export default function Dropdown({value,options,onChange,ariaLabel,className=''}
     return()=>{document.removeEventListener('pointerdown',onPointerDown);document.removeEventListener('keydown',onEscape);};
   },[open]);
 
+  useEffect(()=>{
+    if(!open)return;
+    const option=document.getElementById(listId+'-'+active);
+    const menu=option?.parentElement;
+    if(!option||!menu)return;
+    const top=option.offsetTop-menu.scrollTop;
+    if(top<0)menu.scrollTop+=top;
+    else if(top+option.offsetHeight>menu.clientHeight)menu.scrollTop+=top+option.offsetHeight-menu.clientHeight;
+  },[open,active,listId]);
+
   function choose(index:number){
     const option=options[index];
     if(!option)return;
@@ -38,6 +48,7 @@ export default function Dropdown({value,options,onChange,ariaLabel,className=''}
   }
 
   function handleKeyDown(event:React.KeyboardEvent<HTMLButtonElement>){
+    if(event.key==='Tab')setOpen(false);
     if(event.key==='ArrowDown'||event.key==='ArrowUp'){
       event.preventDefault();
       if(!open){setActive(selectedIndex);setOpen(true);return;}

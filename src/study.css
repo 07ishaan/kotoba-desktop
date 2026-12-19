@@ -1,0 +1,39 @@
+.welcome {margin:clamp(4px,3vh,36px) auto 0}
+.twilight {display:block;width:min(94%,420px);height:clamp(78px,14vh,130px);margin:0 auto 16px}
+.historySearch {width:100%;margin-bottom:16px}
+.libraryFilters,.fileTools {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));gap:8px}
+.libraryFilters {margin-bottom:12px}
+.libraryFilters .dropdownTrigger {font-size:12px;padding-inline:12px}
+.learningPage .fileTools {grid-column:1/-1;order:5;border-top:1px solid var(--m3-outline);padding-top:14px;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr))}
+.learningPage .fileTools button {margin:0}
+.msgBody .msgActions,.studyPick {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.studyPick {text-transform:capitalize;background:var(--m3-primary-container);border-radius:18px;padding:2px 6px}
+.studyPick button {text-transform:inherit;color:var(--m3-on-primary-container)}
+.levelProgress {margin-block:18px;background:linear-gradient(118deg,#242039,#1a2029)}
+.levelProgress>div {display:grid;align-items:center;grid-template-columns:62px 1fr 90px;gap:12px;font-size:13px;margin-top:14px}
+.levelProgress span {text-align:right;font-variant-numeric:tabular-nums}
+.levelProgress progress {appearance:none;width:100%;height:9px;border:0;border-radius:8px;overflow:hidden}
+.levelProgress progress::-webkit-progress-bar {background:#39394c}
+.levelProgress progress::-webkit-progress-value {background:linear-gradient(95deg,var(--m3-primary),var(--m3-secondary));border-radius:8px}
+.bubble {overflow-wrap:anywhere}
+.msgActions button:disabled {color:var(--m3-secondary)}
+@keyframes arrive {from{opacity:0;transform:translateY(7px)}}
+@keyframes drift {to{transform:translateX(14px)}}
+@keyframes shimmer {to{opacity:.36;transform:translateX(-6px)}}
+@keyframes breathe {to{opacity:.45;scale:.86}}
+@media(prefers-reduced-motion:no-preference){
+  .twilight .mist {animation:drift 14s ease-in-out infinite alternate}
+  .twilight .ripple {animation:shimmer 3s ease-in-out infinite alternate}
+  .welcome h2,.twilight,.pageTitle h1,.message:last-of-type,.fileTools,.studyPick,.levelProgress>div,.suggestions button {animation:arrive .32s var(--m3-motion) backwards}
+  .levelProgress>div:nth-of-type(2),.suggestions button:nth-child(2){animation-delay:50ms}
+  .levelProgress>div:nth-of-type(3),.suggestions button:nth-child(3){animation-delay:100ms}
+  .levelProgress>div:nth-of-type(n+4){animation-delay:150ms}
+  .nav svg,.suggestions button span,.historyItem span:last-child {transition:transform .32s var(--m3-motion)}
+  .nav:hover svg,.nav.active svg {transform:scale(1.12) rotate(-6deg)}
+  .suggestions button:hover span {transform:translate(2px,-2px)}
+  .historyItem:hover span:last-child {transform:translateX(3px)}
+  .msgActions button:disabled svg {animation:breathe .75s ease-in-out infinite alternate}
+}
+@media(max-height:720px){.welcome{margin-top:0}.twilight{height:64px;margin-bottom:8px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+.deviceSettings{margin-bottom:20px}.learningPage .learningTools {grid-template-columns:repeat(3,minmax(0,1fr))}@media(max-width:800px){.learningPage .learningTools{grid-template-columns:1fr}}
